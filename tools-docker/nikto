@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Shim: forwards `nikto` to the Docker dispatcher, passing stdout through verbatim.
+exec "$(dirname "$(readlink -f "$0")")/sgtool.sh" nikto "$@"

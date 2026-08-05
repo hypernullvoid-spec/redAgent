@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -20,6 +21,25 @@ from safeguard.engagement import Engagement
 
 _DEFAULT_TOOLS = "tools.yaml"
 _DEFAULT_SETTINGS = "settings.example.yaml"
+
+
+def _load_dotenv(path: str | Path = ".env") -> None:
+    """Load KEY=VALUE lines from a .env file into os.environ (stdlib only).
+
+    Secrets stay out of config/YAML and out of the shell history. Existing
+    environment variables win, so an explicit `export`/`$env:` still overrides
+    the file. Missing file is a no-op.
+    """
+    p = Path(path)
+    if not p.is_file():
+        return
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        os.environ.setdefault(key, value)
 
 
 def _resolve(path: str) -> str:
@@ -269,6 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _load_dotenv()
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)
