@@ -246,6 +246,40 @@ def _cmd_intel_sync(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_serve(args: argparse.Namespace) -> int:
+    """Run the HTTP control plane (authenticated, RBAC-gated)."""
+    from safeguard.api.auth import build_access_control
+    from safeguard.api.control_plane import ControlPlane
+    from safeguard.api.http import create_app
+    from safeguard.graph.checkpoint import SqliteCheckpointer
+    from safeguard.oracle.factory import build_oracle_from_settings
+    from safeguard.orchestrator import Orchestrator
+
+    eng = Engagement.build(
+        roe_path=_resolve(args.roe), tools_path=_resolve(args.tools),
+        settings_path=_resolve(args.settings), runs_dir=args.runs_dir)
+    operators = eng.settings.raw.get("operators", {}) or {}
+    if not operators:
+        print("no 'operators' configured in settings; refusing to serve an "
+              "unauthenticated control plane", file=sys.stderr)
+        return 2
+    authenticator, rbac = build_access_control(operators)
+    oracle = build_oracle_from_settings(eng.settings)
+    cp_path = Path(args.runs_dir) / eng.roe.engagement_id / "checkpoints.db"
+    orch = Orchestrator.build(eng, checkpointer=SqliteCheckpointer(cp_path),
+                              oracle=oracle)
+    app = create_app(ControlPlane(orch, rbac), authenticator)
+    try:
+        import uvicorn
+    except ModuleNotFoundError:
+        print("uvicorn not installed; run: pip install '.[api]'", file=sys.stderr)
+        return 2
+    print(f"control plane: http://{args.host}:{args.port}  "
+          f"(operators: {', '.join(sorted(operators))})")
+    uvicorn.run(app, host=args.host, port=args.port)
+    return 0
+
+
 def _cmd_scope_check(args: argparse.Namespace) -> int:
     from safeguard.config.loader import load_roe
     from safeguard.safety.scope_guard import ScopeGuard, Target
@@ -332,6 +366,12 @@ def build_parser() -> argparse.ArgumentParser:
     isync.add_argument("--max-pages", type=int, default=None,
                        help="cap NVD pages (for smoke runs)")
     isync.set_defaults(func=_cmd_intel_sync)
+
+    srv = sub.add_parser("serve", parents=[common],
+                         help="run the authenticated HTTP control plane")
+    srv.add_argument("--host", default="127.0.0.1")
+    srv.add_argument("--port", type=int, default=8080)
+    srv.set_defaults(func=_cmd_serve)
 
     s = sub.add_parser("scope-check", parents=[common],
                        help="check a single target against the ROE")

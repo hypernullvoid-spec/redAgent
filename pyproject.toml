@@ -14,6 +14,8 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.4"]
+# HTTP control plane (optional; the core is transport-agnostic and needs none).
+api = ["fastapi>=0.110", "uvicorn>=0.29", "pydantic>=2.6", "httpx>=0.27"]
 
 [project.scripts]
 safeguard = "safeguard.cli:main"

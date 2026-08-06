@@ -69,6 +69,16 @@ limits:
   default_max_actions: 500
   tool_timeout_seconds: 900        # per-tool sandbox timeout (nuclei full scans)
 
+# Control-plane operators: identity + role + the env var holding their bearer
+# token. Tokens are NEVER stored here — only the name of the secret. One block
+# builds both authentication (token -> operator) and RBAC (operator -> role).
+# Roles: admin | operator | approver | viewer (least privilege).
+operators:
+  alice:   { role: "admin",    token_env: "SAFEGUARD_TOKEN_ALICE" }
+  bob:     { role: "operator", token_env: "SAFEGUARD_TOKEN_BOB" }
+  carol:   { role: "approver", token_env: "SAFEGUARD_TOKEN_CAROL" }
+  dave:    { role: "viewer",   token_env: "SAFEGUARD_TOKEN_DAVE" }
+
 audit:
   backend: "append_only_hash_chain"
   retention_days: 365
