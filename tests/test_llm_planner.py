@@ -85,6 +85,32 @@ def test_llm_valid_scan_proposal_passes(roe, registry):
     assert d.action == "scan" and d.tool == "nuclei"
 
 
+def test_budget_guard_terminates_to_report(roe, registry):
+    # At the action budget, the planner must report — without even calling the LLM.
+    client = FakeLLMClient(json.dumps({"action": "recon"}))
+    st = AgentState(engagement_id="e1", mode="black_box",
+                    profile="non_destructive", targets=["10.0.0.5"], max_actions=3)
+    st.actions_spent = 3
+    d = LLMPlanner(client, registry).decide(st, roe)
+    assert d.action == "report" and "budget" in d.rationale
+    assert client.last_messages is None  # LLM never consulted
+
+
+def test_progress_guard_defers_repeated_phase_to_fallback(roe, registry):
+    # Model keeps proposing recon, but recon already ran -> defer to the
+    # deterministic planner, which advances (assets known, no findings -> scan).
+    from safeguard.tools.schema import Asset, AssetType
+    client = FakeLLMClient(json.dumps({"action": "recon", "tool": "httpx",
+                                       "rationale": "loop"}))
+    st = AgentState(engagement_id="e1", mode="black_box",
+                    profile="non_destructive", targets=["10.0.0.5"], max_actions=100)
+    st.inventory.add(Asset(address="10.0.0.5", asset_type=AssetType.SERVICE,
+                           port=80, service="http"))
+    st.plan_history.append({"action": "recon"})
+    d = LLMPlanner(client, registry, fallback=RulePlanner(registry)).decide(st, roe)
+    assert d.action == "scan"  # advanced, not stuck on recon
+
+
 def test_malformed_json_falls_back_to_rule_planner(roe, registry):
     client = FakeLLMClient("not json at all")
     planner = LLMPlanner(client, registry, fallback=RulePlanner(registry))

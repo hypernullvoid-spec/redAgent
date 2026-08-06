@@ -32,6 +32,10 @@ class GraphInterrupt(Exception):
         self.payload = payload
 
 
+class GraphStepLimitError(RuntimeError):
+    """Raised when invoke() exceeds the per-run node-execution backstop."""
+
+
 @dataclass
 class InvokeResult:
     status: str  # "complete" | "interrupted"
@@ -83,11 +87,21 @@ class CompiledGraph:
             return self._g._routers[node](state)
         return self._g._edges.get(node, END)
 
+    #: hard backstop on node executions per invoke(), so a misbehaving planner
+    #: (e.g. an LLM that never converges) cannot loop forever. Generous; the
+    #: planner's own budget/progress guards should terminate long before this.
+    MAX_STEPS = 1000
+
     def invoke(self, state: AgentState, *, thread_id: str,
                start_node: Optional[str] = None) -> InvokeResult:
         node = start_node or self._g._entry
         step = len(self.checkpointer.history(thread_id))
+        executed = 0
         while True:
+            if executed >= self.MAX_STEPS:
+                raise GraphStepLimitError(
+                    f"graph exceeded {self.MAX_STEPS} steps without terminating "
+                    "(planner not converging?)")
             fn = self._g._nodes[node]
             try:
                 fn(state)
@@ -97,6 +111,7 @@ class CompiledGraph:
                 return InvokeResult("interrupted", state, node)
             self.checkpointer.put(thread_id, step, node, state.to_checkpoint())
             step += 1
+            executed += 1
             nxt = self._next(node, state)
             if nxt == END:
                 state.done = True

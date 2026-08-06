@@ -34,7 +34,10 @@ class NodeProfile:
 
 # Sensible defaults mirroring settings.example.yaml per_node_profiles.
 PROFILES = {
-    "planner": NodeProfile(reasoning=True, temperature=0.2, max_tokens=1536),
+    # The planner emits a small structured JSON decision; chain-of-thought is
+    # unnecessary and, on reasoning models, risks a null `content`. Keep it off
+    # for reliable, cheap, deterministic decisions.
+    "planner": NodeProfile(reasoning=False, temperature=0.0, max_tokens=512),
     "extract": NodeProfile(reasoning=False, temperature=0.0, max_tokens=1024),
     "reporter": NodeProfile(reasoning=True, temperature=0.3, max_tokens=2048),
 }
@@ -83,8 +86,12 @@ class LLMClient:
             "temperature": prof.temperature,
             "max_tokens": prof.max_tokens,
         }
-        # Qwen hybrid-thinking toggle (endpoint-specific; harmless if ignored).
-        payload["extra_body"] = {"enable_thinking": prof.reasoning}
+        # Qwen/vLLM hybrid-thinking toggle. The correct knob is
+        # chat_template_kwargs.enable_thinking (NOT extra_body, which vLLM
+        # ignores). A reasoning model with thinking on emits a separate
+        # `reasoning` field and can leave `content` null if the token budget is
+        # spent thinking — so structured nodes disable it (see PROFILES).
+        payload["chat_template_kwargs"] = {"enable_thinking": prof.reasoning}
         if response_json:
             payload["response_format"] = {"type": "json_object"}
 
@@ -103,6 +110,14 @@ class LLMClient:
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             raise LLMError(f"LLM request failed: {exc}") from exc
         try:
-            return body["choices"][0]["message"]["content"]
+            message = body["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as exc:
             raise LLMError(f"unexpected LLM response shape: {exc}") from exc
+        content = message.get("content")
+        if not content:
+            # A reasoning model can return content=null (all tokens spent in the
+            # `reasoning` field). Fail cleanly so the caller falls back to the
+            # deterministic planner rather than crashing on a None.
+            raise LLMError("LLM returned empty content "
+                           f"(finish_reason={body['choices'][0].get('finish_reason')})")
+        return content.strip()

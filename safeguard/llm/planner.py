@@ -105,14 +105,27 @@ class LLMPlanner(Planner):
         #: injection patterns seen in scan data during the last decide() call
         self.last_injection_flags: list[str] = []
 
+    #: passive, one-shot phases that must not be re-run once completed
+    _ONE_SHOT = ("recon", "scan", "correlate")
+
     def decide(self, state: AgentState, roe: RulesOfEngagement) -> PlanDecision:
+        # Termination/progress guards — the model plans, but cannot loop forever.
+        # 1. Respect the engagement action budget (fail toward reporting).
+        if state.actions_spent >= state.max_actions:
+            return PlanDecision(action="report", rationale="action budget reached")
         try:
             raw = self.client.chat(self._messages(state, roe), node="planner",
                                    response_json=True)
             data = json.loads(raw)
         except (LLMError, json.JSONDecodeError):
             return self.fallback.decide(state, roe)
-        return self._validate(data, state, roe)
+        decision = self._validate(data, state, roe)
+        # 2. Progress guard: if the model proposes a one-shot phase that already
+        #    ran, it is stuck in a loop — defer to the deterministic planner,
+        #    which advances to the next uncompleted step (or report).
+        if decision.action in self._ONE_SHOT and _already_did(state, decision.action):
+            return self.fallback.decide(state, roe)
+        return decision
 
     def _messages(self, state: AgentState, roe: RulesOfEngagement) -> list[dict]:
         summary = {
