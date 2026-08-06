@@ -29,6 +29,15 @@ RUN git clone --depth 1 --branch ${NIKTO_VERSION} https://github.com/sullo/nikto
     && printf '#!/bin/sh\nexec perl /opt/nikto/program/nikto.pl "$@"\n' > /usr/local/bin/nikto \
     && chmod +x /usr/local/bin/nikto
 
+# Python-based non-destructive scanners in an isolated venv:
+#   sslyze   - deep TLS/crypto analysis   wafw00f - WAF fingerprinting
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/pyscan \
+    && /opt/pyscan/bin/pip install --no-cache-dir sslyze wafw00f \
+    && ln -s /opt/pyscan/bin/sslyze /usr/local/bin/sslyze \
+    && ln -s /opt/pyscan/bin/wafw00f /usr/local/bin/wafw00f
+
 # Prebuilt binaries (Go tools). NOTE: pin SHA256 of each archive before prod.
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \

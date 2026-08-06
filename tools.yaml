@@ -40,6 +40,12 @@ tools:
   nikto:
     class: active-recon
     sandbox: scan-runner
+  sslyze:                                   # deep TLS/crypto analysis (read-only)
+    class: active-recon
+    sandbox: scan-runner
+  wafw00f:                                  # WAF fingerprinting (benign probes)
+    class: active-recon
+    sandbox: scan-runner
   prowler:                                  # gray-box, read-only IAM
     class: active-recon
     sandbox: cloud-runner

@@ -333,6 +333,72 @@ def _cmd_audit_verify(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def _cmd_audit_show(args: argparse.Namespace) -> int:
+    """Render the full activity log: every action the agent took, what it ran,
+    what it found, and what the safety layer denied."""
+    from safeguard.config.loader import load_roe
+
+    roe = load_roe(_resolve(args.roe))
+    eng_dir = Path(args.runs_dir) / roe.engagement_id
+    log_path = eng_dir / "audit.log.jsonl"
+    if not log_path.is_file():
+        print(f"no audit log at {log_path}", file=sys.stderr)
+        return 1
+
+    counts: dict[str, int] = {}
+    findings_seen = 0
+    denials = 0
+    print(f"# activity log — {roe.engagement_id}\n")
+    with log_path.open(encoding="utf-8") as fh:
+        for line in fh:
+            ev = json.loads(line)
+            action = ev.get("action", "")
+            if args.filter and args.filter not in action:
+                continue
+            counts[action] = counts.get(action, 0) + 1
+            d = ev.get("detail", {}) or {}
+            ts = ev.get("ts", "")[11:19]  # HH:MM:SS
+            seq = ev.get("seq")
+            actor = ev.get("actor", "")
+            extra = ""
+            if action == "tool.exec":
+                extra = " $ " + " ".join(d.get("command", [])[:12])
+            elif action == "tool.result":
+                extra = (f" -> {d.get('status')} "
+                         f"(assets={d.get('assets', 0)} findings={d.get('findings', 0)})")
+                findings_seen += int(d.get("findings", 0) or 0)
+            elif action == "tool.denied":
+                extra = f" -> DENIED [{d.get('reason')}] {d.get('message', '')}"
+                denials += 1
+            elif action == "plan.decision":
+                extra = f" -> {d.get('action')} ({d.get('rationale', '')[:60]})"
+            elif action.startswith("phase."):
+                extra = " " + json.dumps({k: v for k, v in d.items()
+                                          if k in ("assets", "findings", "allowed",
+                                                   "denied", "attack_paths",
+                                                   "coverage_pct")})
+            elif action == "oracle.observed":
+                extra = f" (detections={d.get('detections')})"
+            print(f"[{seq:>3}] {ts} {actor:<12} {action}{extra}")
+
+    print("\n# summary")
+    for a in sorted(counts):
+        print(f"  {a:<22} x{counts[a]}")
+    print(f"\n  tool findings recorded: {findings_seen}   denials: {denials}")
+
+    # If a report bundle exists, surface the consolidated findings too.
+    report_json = eng_dir / "report" / "report.json"
+    if report_json.is_file():
+        data = json.loads(report_json.read_text())
+        fs = data.get("findings", [])
+        print(f"\n# vulnerabilities (from report): {len(fs)}  "
+              f"severity={data.get('severity_counts', {})}")
+        for f in fs:
+            print(f"  [{f.get('severity', '?'):>8}] {f.get('title')}  "
+                  f"({f.get('asset_ref', '')})")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="safeguard",
                                 description="RedBlueAI Safeguard (Phase 1)")
@@ -393,6 +459,12 @@ def build_parser() -> argparse.ArgumentParser:
     a = sub.add_parser("audit-verify", parents=[common],
                        help="verify the audit hash-chain on disk")
     a.set_defaults(func=_cmd_audit_verify)
+
+    ash = sub.add_parser("audit-show", parents=[common],
+                         help="render the full activity log (actions + findings)")
+    ash.add_argument("--filter", default=None,
+                     help="only show events whose action contains this substring")
+    ash.set_defaults(func=_cmd_audit_show)
     return p
 
 
