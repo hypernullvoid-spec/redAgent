@@ -49,9 +49,18 @@ detection_oracle:                              # all connectors READ-ONLY
     pass_env: "SAFEGUARD_WAF_PASS"
     token_env: "SAFEGUARD_WAF_TOKEN"                # optional bearer alternative
     verify_tls: true
-  # The remaining sources register behind the same routing seam as they are
-  # implemented; until then each reports as a real detection gap (MISSED).
-  edr:      { source: "${SAFEGUARD_EDR_ENDPOINT}" }
+  # EDR alerts in a log store. A detection that fired -> DETECTED; a process/
+  # behaviour that was contained/quarantined/killed -> BLOCKED.
+  edr:
+    enabled: false
+    indexer_url: "${SAFEGUARD_EDR_INDEXER_URL}"     # e.g. https://logs.internal:9200
+    index_pattern: "edr-alerts-*"
+    user_env: "SAFEGUARD_EDR_USER"                  # read-only service account
+    pass_env: "SAFEGUARD_EDR_PASS"
+    token_env: "SAFEGUARD_EDR_TOKEN"                # optional bearer alternative
+    verify_tls: true
+  # PAM/DAM register behind the same routing seam as they are implemented; until
+  # then each reports as a real detection gap (MISSED).
   pam:      { source: "nandi", read_only: true }
   dam:      { source: "jatayoo", read_only: true }
 

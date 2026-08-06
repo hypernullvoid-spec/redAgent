@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Optional
 
 from safeguard.config.models import Settings
+from safeguard.oracle.backends.edr import EdrTelemetryBackend
 from safeguard.oracle.backends.http import HttpTransport
 from safeguard.oracle.backends.routing import RoutingTelemetryBackend
 from safeguard.oracle.backends.waf import WafTelemetryBackend
@@ -55,7 +56,20 @@ def build_oracle_from_settings(
             verify_tls=bool(waf.get("verify_tls", True)),
         ))
 
-    # (EDR / PAM / DAM backends register here as they are implemented.)
+    edr = cfg.get("edr", {}) or {}
+    edr_url = edr.get("indexer_url") or edr.get("url")
+    if edr.get("enabled") and edr_url:
+        routing.register("edr", EdrTelemetryBackend(
+            edr_url,
+            index_pattern=str(edr.get("index_pattern", "edr-alerts-*")),
+            transport=transport,
+            user_env=edr.get("user_env"),
+            pass_env=edr.get("pass_env"),
+            token_env=edr.get("token_env"),
+            verify_tls=bool(edr.get("verify_tls", True)),
+        ))
+
+    # (PAM / DAM backends register here as they are implemented.)
 
     if not routing.configured_sources:
         return None

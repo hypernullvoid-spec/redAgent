@@ -11,6 +11,7 @@ from safeguard.oracle.backends.http import (
     HttpTelemetryBackend,
     UrllibTransport,
 )
+from safeguard.oracle.backends.edr import EdrTelemetryBackend
 from safeguard.oracle.backends.routing import RoutingTelemetryBackend
 from safeguard.oracle.backends.waf import WafTelemetryBackend
 from safeguard.oracle.backends.wazuh import WazuhTelemetryBackend
@@ -22,4 +23,5 @@ __all__ = [
     "RoutingTelemetryBackend",
     "WazuhTelemetryBackend",
     "WafTelemetryBackend",
+    "EdrTelemetryBackend",
 ]
