@@ -111,10 +111,10 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 def _cmd_engage(args: argparse.Namespace) -> int:
     """Planner-driven engagement: recon -> scan -> (gated validate) -> report."""
-    from safeguard.graph.checkpoint import SqliteCheckpointer
     from safeguard.oracle.factory import build_oracle_from_settings
     from safeguard.orchestrator import Orchestrator
     from safeguard.safety.approvals import ApprovalDecision
+    from safeguard.store import build_checkpointer
 
     eng = Engagement.build(
         roe_path=_resolve(args.roe), tools_path=_resolve(args.tools),
@@ -145,7 +145,8 @@ def _cmd_engage(args: argparse.Namespace) -> int:
             print(f"planner: LLM ({eng.settings.llm_model})")
 
     cp_path = Path(args.runs_dir) / eng.roe.engagement_id / "checkpoints.db"
-    orch = Orchestrator.build(eng, checkpointer=SqliteCheckpointer(cp_path),
+    checkpointer = build_checkpointer(eng.settings, sqlite_path=cp_path)
+    orch = Orchestrator.build(eng, checkpointer=checkpointer,
                               oracle=oracle, planner=planner)
 
     result = orch.run()
@@ -251,9 +252,9 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     from safeguard.api.auth import build_access_control
     from safeguard.api.control_plane import ControlPlane
     from safeguard.api.http import create_app
-    from safeguard.graph.checkpoint import SqliteCheckpointer
     from safeguard.oracle.factory import build_oracle_from_settings
     from safeguard.orchestrator import Orchestrator
+    from safeguard.store import build_checkpointer
 
     eng = Engagement.build(
         roe_path=_resolve(args.roe), tools_path=_resolve(args.tools),
@@ -266,8 +267,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     authenticator, rbac = build_access_control(operators)
     oracle = build_oracle_from_settings(eng.settings)
     cp_path = Path(args.runs_dir) / eng.roe.engagement_id / "checkpoints.db"
-    orch = Orchestrator.build(eng, checkpointer=SqliteCheckpointer(cp_path),
-                              oracle=oracle)
+    checkpointer = build_checkpointer(eng.settings, sqlite_path=cp_path)
+    orch = Orchestrator.build(eng, checkpointer=checkpointer, oracle=oracle)
     app = create_app(ControlPlane(orch, rbac), authenticator)
     try:
         import uvicorn

@@ -1,0 +1,20 @@
+# Cluster-internal Service for the control plane. Deliberately ClusterIP (not
+# LoadBalancer/NodePort): the control plane is authenticated but should sit
+# behind an Ingress/Gateway that terminates TLS and restricts source networks.
+# Expose it externally only through that reviewed edge.
+apiVersion: v1
+kind: Service
+metadata:
+  name: safeguard-agent
+  namespace: safeguard
+  labels:
+    app.kubernetes.io/name: safeguard
+    app.kubernetes.io/component: agent
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/component: agent
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

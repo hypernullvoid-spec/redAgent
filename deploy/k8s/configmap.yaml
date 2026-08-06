@@ -1,0 +1,223 @@
+# ConfigMap: the platform config the agent reads (settings, tools, ROE).
+#
+# GENERATED from the repo config files — do not hand-edit. Regenerate after
+# changing any of them:
+#   python deploy/k8s/gen_configmap.py > deploy/k8s/configmap.yaml
+# (kept as a raw manifest, not a kustomize generator, so the manifest set stays
+# self-contained and applies with plain `kubectl apply -f`.)
+#
+# Secrets are NEVER here — tokens/DSN come from the Secret. The agent flips to
+# the Postgres backend via SAFEGUARD_STATE_BACKEND in the Deployment env.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: safeguard-config
+  namespace: safeguard
+data:
+  settings.yaml: |
+    # Platform settings. Secrets are NEVER inlined here — they are read from the
+    # environment / sovereign secret store. Values below are placeholders.
+
+    llm:
+      # Production target: Qwen3-32B on ESDS sovereign inference.
+      # Dev/test: the Modal-hosted qwen3.5-9b endpoint (OpenAI-compatible).
+      model: "${SAFEGUARD_LLM_MODEL:-qwen3-32b}"
+      base_url: "${SAFEGUARD_LLM_BASE_URL}"        # e.g. https://<sovereign-endpoint>/v1
+      api_key_env: "SAFEGUARD_LLM_API_KEY"         # read from env, not stored here
+      per_node_profiles:
+        planner:    { reasoning: true,  temperature: 0.2 }   # hybrid thinking ON
+        extract:    { reasoning: false, temperature: 0.0 }   # cheap, deterministic
+        reporter:   { reasoning: true,  temperature: 0.3 }
+      numeric_verifier: { enabled: true }          # zero-tolerance on ungrounded numbers
+
+    intel:
+      cve_backend: "local_nvd_mirror"              # no external NVD calls at runtime
+      attack_backend: "local_stix_bundle"
+      epss: "local"
+      # The out-of-band sync job (`safeguard intel-sync`) writes these; runtime only
+      # reads them. Point the *_url values at an internal sovereign mirror in prod.
+      mirror_db: "config/intel/nvd.db"             # SQLite mirror (NVD + EPSS)
+      attack_catalog: "config/intel/attack_catalog.json"
+      nvd_url: "https://services.nvd.nist.gov/rest/json/cves/2.0"
+      nvd_api_key_env: "NVD_API_KEY"               # optional; raises NVD rate limits
+      epss_url: "https://epss.cyentia.com/epss_scores-current.csv.gz"
+      attack_stix_url: "https://raw.githubusercontent.com/mitre/cti/master/enterprise-attack/enterprise-attack.json"
+
+    detection_oracle:                              # all connectors READ-ONLY
+      correlation_window_seconds: 300
+      # Wazuh alerts live in the Indexer (OpenSearch), not the manager API. Point
+      # indexer_url at it and use a DEDICATED READ-ONLY account. Set enabled: true
+      # to activate the live connector; leave false for offline/dev runs.
+      wazuh:
+        enabled: false
+        indexer_url: "${SAFEGUARD_WAZUH_INDEXER_URL}"   # e.g. https://wazuh.indexer:9200
+        index_pattern: "wazuh-alerts-*"
+        user_env: "SAFEGUARD_WAZUH_USER"                # read-only service account
+        pass_env: "SAFEGUARD_WAZUH_PASS"
+        token_env: "SAFEGUARD_WAZUH_TOKEN"              # optional bearer alternative
+        verify_tls: true                                # false only for self-signed lab
+      # The remaining sources register behind the same routing seam as they are
+      # implemented; until then each reports as a real detection gap (MISSED).
+      waf:      { source: "coraza-logs" }          # ModSecurity/Coraza
+      edr:      { source: "${SAFEGUARD_EDR_ENDPOINT}" }
+      pam:      { source: "nandi", read_only: true }
+      dam:      { source: "jatayoo", read_only: true }
+
+    sandbox:
+      # runtime selects the tool runner:
+      #   local       - subprocess on the agent host (DEV ONLY, no isolation)
+      #   docker      - hardened ephemeral container per tool run (default for prod)
+      #   gvisor      - docker + --runtime=runsc (gVisor userspace kernel)
+      #   firecracker - docker + a Firecracker/microVM runtime shim
+      runtime: "docker"
+      egress: "roe-pinned"                         # can only reach in-scope targets
+      # The default-deny docker network ops pre-create and pin to the ROE allowlist.
+      # Create it once per host, e.g.:  docker network create --internal safeguard-egress
+      network: "safeguard-egress"
+      image_prefix: "safeguard"                    # <prefix>/recon-runner:<tag>
+      image_tag: "latest"
+      limits:                                      # per-tool-container resource ceilings
+        memory: "2g"                               # nuclei loads 1000s of templates
+        cpus: "2.0"
+        pids: 1024
+
+    limits:
+      global_kill_switch_enabled: true
+      default_max_actions: 500
+      tool_timeout_seconds: 900        # per-tool sandbox timeout (nuclei full scans)
+
+    # Durable state backend. Checkpoints (resume/replay) and the human-in-the-loop
+    # approval queue live here. Defaults are sovereign/local (SQLite + in-memory);
+    # a deployed, multi-replica service should use "postgres" so a parked engagement
+    # survives a restart and can be approved by any replica.
+    #   backend: "sqlite" | "postgres" — sovereign local default; deployment sets
+    #            SAFEGUARD_STATE_BACKEND=postgres (see deploy/).
+    #   dsn_env: name of the env var / secret holding the Postgres DSN
+    #            (e.g. postgresql://user:pass@host:5432/safeguard). The DSN itself is
+    #            NEVER inlined here. Needs the `deploy` extra: pip install '.[deploy]'.
+    state:
+      backend: "${SAFEGUARD_STATE_BACKEND:-sqlite}"
+      dsn_env: "SAFEGUARD_DB_DSN"
+
+    # Control-plane operators: identity + role + the env var holding their bearer
+    # token. Tokens are NEVER stored here — only the name of the secret. One block
+    # builds both authentication (token -> operator) and RBAC (operator -> role).
+    # Roles: admin | operator | approver | viewer (least privilege).
+    operators:
+      alice:   { role: "admin",    token_env: "SAFEGUARD_TOKEN_ALICE" }
+      bob:     { role: "operator", token_env: "SAFEGUARD_TOKEN_BOB" }
+      carol:   { role: "approver", token_env: "SAFEGUARD_TOKEN_CAROL" }
+      dave:    { role: "viewer",   token_env: "SAFEGUARD_TOKEN_DAVE" }
+
+    audit:
+      backend: "append_only_hash_chain"
+      retention_days: 365
+      residency: "in_country"
+  tools.yaml: |
+    # Tool registry. Each tool declares its SAFETY CLASS, which the safety layer
+    # enforces. The class is a property of the binding here — the LLM cannot assert,
+    # change, or override it. 'destructive' is intentionally absent (not loadable).
+    #
+    # Classes:
+    #   passive          -> observe only; rate-limit only
+    #   active-recon     -> active but benign probes; rate-limit
+    #   active-validate  -> non-destructive signal confirmation; APPROVAL + rate-limit
+    #   destructive      -> DISABLED, not present in this file, cannot be enabled
+
+    tools:
+      # --- passive ---
+      cve_lookup:
+        class: passive
+        backend: local_nvd_mirror
+        sandbox: none
+
+      # --- active-recon ---
+      nmap:
+        class: active-recon
+        sandbox: recon-runner
+        default_flags: ["-sV", "-T3"]          # no aggressive/DoS timing
+      httpx:
+        class: active-recon
+        sandbox: recon-runner
+      whatweb:
+        class: active-recon
+        sandbox: recon-runner
+      gobuster:
+        class: active-recon
+        sandbox: recon-runner
+      nuclei:
+        class: active-recon
+        sandbox: scan-runner
+        template_policy: "safe-only"           # excludes intrusive/DoS templates
+        # Bounded + sovereign: rate-limited, disable interactsh/OAST (no internet on
+        # the egress-pinned network), and use the templates baked into the image.
+        default_flags: ["-rate-limit", "50", "-timeout", "5", "-retries", "1",
+                        "-no-interactsh", "-t", "/opt/nuclei-templates"]
+      nikto:
+        class: active-recon
+        sandbox: scan-runner
+      prowler:                                  # gray-box, read-only IAM
+        class: active-recon
+        sandbox: cloud-runner
+      trivy:
+        class: active-recon
+        sandbox: scan-runner
+      semgrep:                                  # white-box SAST
+        class: passive
+        sandbox: code-runner
+      gitleaks:                                 # white-box secrets
+        class: passive
+        sandbox: code-runner
+      checkov:                                  # white-box IaC
+        class: passive
+        sandbox: code-runner
+
+      # --- active-validate (approval-gated, non-destructive) ---
+      dalfox:
+        class: active-validate
+        sandbox: validate-runner
+        mode: "reflection-only"                # confirm reflected XSS, benign marker
+      sqlmap:
+        class: active-validate
+        sandbox: validate-runner
+        mode: "detection-only"                 # boolean/time technique; NO dump, NO os-shell
+        forbidden_flags: ["--dump", "--os-shell", "--os-cmd", "--file-write", "--sql-shell"]
+  roe.yaml: |
+    # Rules of Engagement — LOCAL LAB VALIDATION against OWASP Juice Shop.
+    # Juice Shop runs as `safeguard-juice` on the internal `safeguard-egress`
+    # docker network; the tool containers reach it there by IP. This target is
+    # intentionally vulnerable, owned by us, and isolated (no internet egress).
+
+    engagement:
+      id: "eng-juiceshop-lab"
+      owner: "shivani"
+      authorised_by: "shivani"
+      authorisation_ref: "LAB-LOCAL-VALIDATION"
+      mode: "black_box"
+      profile: "non_destructive"
+
+    scope:
+      in_scope:
+        domains: []
+        cidrs:
+          - "172.18.0.2/32"        # the Juice Shop container on safeguard-egress
+        cloud_accounts: []
+        repos: []
+      exclusions:
+        hosts: []
+        paths: []
+
+    windows:
+      timezone: "Asia/Kolkata"
+      allowed:
+        - days: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+          start: "00:00"
+          end: "23:59"
+
+    approvers:
+      - "shivani"
+
+    budget:
+      max_requests_per_second_per_target: 10
+      max_concurrency_per_target: 4
+      max_total_actions: 500

@@ -1,0 +1,10 @@
+# Dedicated namespace for the Safeguard platform. Enforces a restricted Pod
+# Security Standard baseline at the namespace level (the agent runs non-root).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: safeguard
+  labels:
+    app.kubernetes.io/name: safeguard
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted

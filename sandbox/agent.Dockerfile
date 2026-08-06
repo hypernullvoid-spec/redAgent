@@ -15,7 +15,8 @@ COPY safeguard ./safeguard
 COPY config ./config
 COPY tools.yaml settings.example.yaml ./
 
-RUN pip install --no-cache-dir .
+# api  -> the HTTP control plane (fastapi/uvicorn); deploy -> durable Postgres state.
+RUN pip install --no-cache-dir ".[api,deploy]"
 
 # Runs as non-root; ops grants access to the docker socket / rootless daemon.
 RUN useradd --create-home --uid 10001 safeguard

@@ -1,0 +1,106 @@
+# Durable state store: Postgres as a single-replica StatefulSet with a PVC.
+# Holds engagement checkpoints + the HITL approval queue so a parked engagement
+# survives agent restarts and is shared across agent replicas.
+apiVersion: v1
+kind: Service
+metadata:
+  name: safeguard-postgres
+  namespace: safeguard
+  labels:
+    app.kubernetes.io/name: safeguard
+    app.kubernetes.io/component: postgres
+spec:
+  # Headless: stable network id for the StatefulSet pod (safeguard-postgres).
+  clusterIP: None
+  selector:
+    app.kubernetes.io/component: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: safeguard-postgres
+  namespace: safeguard
+  labels:
+    app.kubernetes.io/name: safeguard
+    app.kubernetes.io/component: postgres
+spec:
+  serviceName: safeguard-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: safeguard
+        app.kubernetes.io/component: postgres
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999          # postgres user in the official image
+        runAsGroup: 999
+        fsGroup: 999            # so the mounted PVC is writable
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: safeguard
+            - name: POSTGRES_USER
+              value: safeguard
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: safeguard-secrets
+                  key: POSTGRES_PASSWORD
+            # Point PGDATA at a subdir so the PVC root (lost+found) is not PGDATA.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "safeguard", "-d", "safeguard"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "safeguard", "-d", "safeguard"]
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+      volumes:
+        - name: initdb
+          configMap:
+            name: safeguard-initdb
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi

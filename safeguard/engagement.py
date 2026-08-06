@@ -17,6 +17,7 @@ from safeguard.config.models import RulesOfEngagement, Settings
 from safeguard.evidence import EvidenceStore
 from safeguard.safety.approvals import ApprovalStore
 from safeguard.safety.profile import ProfileGuard
+from safeguard.store import build_approval_store
 from safeguard.safety.audit import AuditLog
 from safeguard.safety.killswitch import KillSwitch
 from safeguard.safety.pipeline import SafetyPipeline
@@ -55,7 +56,11 @@ class Engagement:
         audit = AuditLog(roe.engagement_id, path=run_path / "audit.log.jsonl")
 
         tz = ZoneInfo(roe.timezone)
-        approvals = ApprovalStore()
+        # Approval store is selected from settings (``state.backend``): in-memory
+        # by default, durable Postgres when deployed. The pipeline and the
+        # orchestrator both use THIS instance via ``Engagement.approvals`` so a
+        # parked engagement can be approved by another replica / after a restart.
+        approvals = build_approval_store(settings)
         kill = KillSwitch()
         # Runner is selected from settings (``sandbox.runtime``); an explicit
         # ``runner`` still wins so tests and embedders can inject their own.

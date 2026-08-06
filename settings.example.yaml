@@ -69,6 +69,19 @@ limits:
   default_max_actions: 500
   tool_timeout_seconds: 900        # per-tool sandbox timeout (nuclei full scans)
 
+# Durable state backend. Checkpoints (resume/replay) and the human-in-the-loop
+# approval queue live here. Defaults are sovereign/local (SQLite + in-memory);
+# a deployed, multi-replica service should use "postgres" so a parked engagement
+# survives a restart and can be approved by any replica.
+#   backend: "sqlite" | "postgres" — sovereign local default; deployment sets
+#            SAFEGUARD_STATE_BACKEND=postgres (see deploy/).
+#   dsn_env: name of the env var / secret holding the Postgres DSN
+#            (e.g. postgresql://user:pass@host:5432/safeguard). The DSN itself is
+#            NEVER inlined here. Needs the `deploy` extra: pip install '.[deploy]'.
+state:
+  backend: "${SAFEGUARD_STATE_BACKEND:-sqlite}"
+  dsn_env: "SAFEGUARD_DB_DSN"
+
 # Control-plane operators: identity + role + the env var holding their bearer
 # token. Tokens are NEVER stored here — only the name of the secret. One block
 # builds both authentication (token -> operator) and RBAC (operator -> role).
