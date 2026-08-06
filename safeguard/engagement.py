@@ -73,6 +73,7 @@ class Engagement:
             cpus=str(limits_cfg.get("cpus", DockerLimits.cpus)),
             pids=int(limits_cfg.get("pids", DockerLimits.pids)),
         )
+        k8s_cfg = (sandbox_cfg.get("kubernetes", {}) or {})
         runner = runner or build_runner(
             runtime=settings.sandbox_runtime,
             dry_run=dry_run,
@@ -80,6 +81,9 @@ class Engagement:
             image_prefix=str(sandbox_cfg.get("image_prefix", "safeguard")),
             image_tag=str(sandbox_cfg.get("image_tag", "latest")),
             limits=limits,
+            namespace=str(k8s_cfg.get("namespace", "safeguard")),
+            runtime_class=k8s_cfg.get("runtime_class"),
+            service_account=k8s_cfg.get("tool_service_account"),
         )
         evidence = EvidenceStore(run_path / "evidence")
 

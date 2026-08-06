@@ -287,19 +287,32 @@ def build_runner(
     image_prefix: str = "safeguard",
     image_tag: str = "latest",
     limits: Optional[DockerLimits] = None,
+    namespace: str = "safeguard",
+    runtime_class: Optional[str] = None,
+    service_account: Optional[str] = None,
 ) -> SandboxRunner:
     """Select a sandbox runner from ``settings.sandbox_runtime``.
 
-    * ``local``                 → :class:`LocalSubprocessRunner` (dev only)
-    * ``docker``                → :class:`DockerSandboxRunner`, default Docker runtime
-    * ``gvisor`` / ``runsc``    → Docker with ``--runtime=runsc`` (gVisor)
-    * ``firecracker``           → Docker with a Firecracker/microVM runtime shim
+    * ``local``                    → :class:`LocalSubprocessRunner` (dev only)
+    * ``docker``                   → :class:`DockerSandboxRunner`, default runtime
+    * ``gvisor`` / ``runsc``       → Docker with ``--runtime=runsc`` (gVisor)
+    * ``firecracker``              → Docker with a Firecracker/microVM runtime
+    * ``kubernetes`` / ``k8s``     → :class:`KubernetesSandboxRunner` (pod-per-tool)
 
     Unknown values fail closed to the strongest available isolation (docker).
     """
     runtime = (runtime or "docker").strip().lower()
     if runtime == "local":
         return LocalSubprocessRunner(dry_run=dry_run)
+    if runtime in ("kubernetes", "k8s"):
+        # Lazy import: k8s_runner imports from this module.
+        from safeguard.tools.k8s_runner import KubernetesSandboxRunner
+
+        return KubernetesSandboxRunner(
+            namespace=namespace, image_prefix=image_prefix, image_tag=image_tag,
+            runtime_class=runtime_class, service_account=service_account,
+            limits=limits, dry_run=dry_run,
+        )
     docker_runtime: Optional[str] = None
     if runtime in ("gvisor", "runsc"):
         docker_runtime = "runsc"

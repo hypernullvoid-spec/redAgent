@@ -52,6 +52,7 @@ sandbox:
   #   docker      - hardened ephemeral container per tool run (default for prod)
   #   gvisor      - docker + --runtime=runsc (gVisor userspace kernel)
   #   firecracker - docker + a Firecracker/microVM runtime shim
+  #   kubernetes  - one hardened Pod per tool run (in-cluster; no docker socket)
   runtime: "docker"
   egress: "roe-pinned"                         # can only reach in-scope targets
   # The default-deny docker network ops pre-create and pin to the ROE allowlist.
@@ -63,6 +64,12 @@ sandbox:
     memory: "2g"                               # nuclei loads 1000s of templates
     cpus: "2.0"
     pids: 1024
+  # Used only when runtime: kubernetes. Egress pinning is a NetworkPolicy (see
+  # deploy/k8s); runtime_class points at a gVisor RuntimeClass if installed.
+  kubernetes:
+    namespace: "safeguard"
+    runtime_class: null                        # e.g. "gvisor" if RuntimeClass exists
+    tool_service_account: "safeguard-tool"     # no-permission SA for tool Pods
 
 limits:
   global_kill_switch_enabled: true
