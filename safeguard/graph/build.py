@@ -21,6 +21,7 @@ from safeguard.graph.engine import END, GraphInterrupt, StateGraph
 from safeguard.graph.state import AgentState, PlanDecision
 from safeguard.llm.planner import Planner, RulePlanner
 from safeguard.recon.flow import ReconFlow
+from safeguard.recon.web import web_endpoints
 from safeguard.safety.approvals import ApprovalStore
 from datetime import datetime
 
@@ -71,7 +72,9 @@ def build_engagement_graph(
 
     def _scan_plan_and_targets(state: AgentState) -> tuple[list[str], list[str]]:
         mode = roe.mode.value
-        endpoints = [a.address for a in state.inventory.by_type("endpoint")]
+        # Web scanners need http(s)://host:port URLs derived from discovery, not
+        # the bare ROE CIDR (which would only ever probe :80/:443).
+        endpoints = web_endpoints(state.inventory)
         if scan_plan is not None:
             return scan_plan, (endpoints or state.targets)
         plan = _SCAN_BY_MODE.get(mode, _SCAN_BY_MODE["black_box"])

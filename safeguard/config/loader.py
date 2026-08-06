@@ -155,6 +155,7 @@ def load_settings(path: str | Path) -> Settings:
         correlation_window_seconds=int(oracle.get("correlation_window_seconds", 300)),
         global_kill_switch_enabled=bool(limits.get("global_kill_switch_enabled", True)),
         default_max_actions=int(limits.get("default_max_actions", 500)),
+        tool_timeout_seconds=int(limits.get("tool_timeout_seconds", 300)),
         sandbox_runtime=str(sandbox.get("runtime", "gvisor")),
         sandbox_egress=str(sandbox.get("egress", "roe-pinned")),
         numeric_verifier_enabled=bool(nv.get("enabled", True)),

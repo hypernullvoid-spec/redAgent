@@ -128,11 +128,16 @@ class LocalSubprocessRunner(SandboxRunner):
 
 @dataclass(frozen=True)
 class DockerLimits:
-    """Per-container resource ceilings — a blast-radius bound at the host level."""
+    """Per-container resource ceilings — a blast-radius bound at the host level.
 
-    memory: str = "512m"
-    cpus: str = "1.0"
-    pids: int = 256
+    Defaults are sized for real scanners: nuclei loads thousands of template
+    YAMLs and is highly concurrent, so an over-tight memory/pids cap makes it
+    OOM out and return nothing. Tune per deployment via the ``sandbox.limits``
+    settings block."""
+
+    memory: str = "2g"
+    cpus: str = "2.0"
+    pids: int = 1024
 
 
 class DockerSandboxRunner(SandboxRunner):
@@ -192,7 +197,11 @@ class DockerSandboxRunner(SandboxRunner):
             "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",
             "--read-only",
-            "--tmpfs", "/tmp:rw,noexec,nosuid,size=256m",
+            "--tmpfs", "/tmp:rw,nosuid,size=256m",
+            # With a read-only rootfs, point HOME at the writable tmpfs so tools
+            # that write config/cache (nuclei, nikto, …) work without weakening
+            # isolation. Callers can still override HOME via ``env``.
+            "-e", "HOME=/tmp",
             "--memory", self.limits.memory,
             "--cpus", self.limits.cpus,
             "--pids-limit", str(self.limits.pids),
@@ -277,6 +286,7 @@ def build_runner(
     network: str = "safeguard-egress",
     image_prefix: str = "safeguard",
     image_tag: str = "latest",
+    limits: Optional[DockerLimits] = None,
 ) -> SandboxRunner:
     """Select a sandbox runner from ``settings.sandbox_runtime``.
 
@@ -297,5 +307,5 @@ def build_runner(
         docker_runtime = "firecracker"
     return DockerSandboxRunner(
         image_prefix=image_prefix, image_tag=image_tag, network=network,
-        runtime=docker_runtime, dry_run=dry_run,
+        runtime=docker_runtime, dry_run=dry_run, limits=limits,
     )

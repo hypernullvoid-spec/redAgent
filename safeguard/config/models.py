@@ -128,6 +128,7 @@ class Settings:
     correlation_window_seconds: int = 300
     global_kill_switch_enabled: bool = True
     default_max_actions: int = 500
+    tool_timeout_seconds: int = 300
     sandbox_runtime: str = "gvisor"
     sandbox_egress: str = "roe-pinned"
     numeric_verifier_enabled: bool = True

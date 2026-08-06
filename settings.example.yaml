@@ -59,10 +59,15 @@ sandbox:
   network: "safeguard-egress"
   image_prefix: "safeguard"                    # <prefix>/recon-runner:<tag>
   image_tag: "latest"
+  limits:                                      # per-tool-container resource ceilings
+    memory: "2g"                               # nuclei loads 1000s of templates
+    cpus: "2.0"
+    pids: 1024
 
 limits:
   global_kill_switch_enabled: true
   default_max_actions: 500
+  tool_timeout_seconds: 900        # per-tool sandbox timeout (nuclei full scans)
 
 audit:
   backend: "append_only_hash_chain"

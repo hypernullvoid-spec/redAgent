@@ -23,7 +23,7 @@ from safeguard.safety.pipeline import SafetyPipeline
 from safeguard.safety.rate_limiter import RateLimiter
 from safeguard.safety.scope_guard import ScopeGuard
 from safeguard.tools.registry import ToolRegistry
-from safeguard.tools.runner import SandboxRunner, build_runner
+from safeguard.tools.runner import DockerLimits, SandboxRunner, build_runner
 
 
 @dataclass
@@ -62,12 +62,19 @@ class Engagement:
         # The network the containers attach to is the ops-pinned, ROE-only
         # egress network (defense in depth around ScopeGuard).
         sandbox_cfg = (settings.raw.get("sandbox", {}) or {})
+        limits_cfg = (sandbox_cfg.get("limits", {}) or {})
+        limits = DockerLimits(
+            memory=str(limits_cfg.get("memory", DockerLimits.memory)),
+            cpus=str(limits_cfg.get("cpus", DockerLimits.cpus)),
+            pids=int(limits_cfg.get("pids", DockerLimits.pids)),
+        )
         runner = runner or build_runner(
             runtime=settings.sandbox_runtime,
             dry_run=dry_run,
             network=str(sandbox_cfg.get("network", "safeguard-egress")),
             image_prefix=str(sandbox_cfg.get("image_prefix", "safeguard")),
             image_tag=str(sandbox_cfg.get("image_tag", "latest")),
+            limits=limits,
         )
         evidence = EvidenceStore(run_path / "evidence")
 
@@ -83,6 +90,7 @@ class Engagement:
             evidence=evidence,
             now_fn=lambda: datetime.now(tz),
             monotonic_fn=time.monotonic,
+            run_timeout=float(settings.tool_timeout_seconds),
         )
         return cls(
             roe=roe,

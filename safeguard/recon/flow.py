@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from safeguard.recon.assets import AssetInventory
+from safeguard.recon.web import web_endpoints
 from safeguard.safety.pipeline import ActionRequest, SafetyPipeline
 from safeguard.safety.scope_guard import Target
 from safeguard.tools.adapter import ToolInvocation
@@ -23,6 +24,11 @@ from safeguard.tools.registry import ToolRegistry
 
 # Default black-box recon plan: order matters (discover hosts, then probe web).
 DEFAULT_PLAN = ["nmap", "httpx", "whatweb"]
+
+# Host/network-discovery tools take the raw ROE targets (IPs/CIDRs). Web-probing
+# tools instead take the http(s) URLs derived from what discovery found, so a
+# service on a non-standard port is actually probed (not just :80/:443).
+_HOST_DISCOVERY_TOOLS = {"nmap"}
 
 
 @dataclass
@@ -73,7 +79,13 @@ class ReconFlow:
                     tool=tool, target="-", allowed=False, status="unavailable",
                     assets=0, denial="no adapter registered"))
                 continue
-            for raw in targets:
+            # Web tools probe the URLs discovery has found so far; host-discovery
+            # tools use the raw ROE targets. Fall back to raw if nothing found yet.
+            if tool in _HOST_DISCOVERY_TOOLS:
+                tool_targets = targets
+            else:
+                tool_targets = web_endpoints(report.inventory) or targets
+            for raw in tool_targets:
                 inv = ToolInvocation(tool=tool, target=raw,
                                      params=params.get(tool, {}))
                 outcome = self.pipeline.execute(

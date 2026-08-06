@@ -33,6 +33,10 @@ tools:
     class: active-recon
     sandbox: scan-runner
     template_policy: "safe-only"           # excludes intrusive/DoS templates
+    # Bounded + sovereign: rate-limited, disable interactsh/OAST (no internet on
+    # the egress-pinned network), and use the templates baked into the image.
+    default_flags: ["-rate-limit", "50", "-timeout", "5", "-retries", "1",
+                    "-no-interactsh", "-t", "/opt/nuclei-templates"]
   nikto:
     class: active-recon
     sandbox: scan-runner
