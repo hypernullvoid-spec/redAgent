@@ -19,7 +19,17 @@ from safeguard.graph.engine import (
     StateGraph,
 )
 from safeguard.graph.checkpoint import InMemoryCheckpointer, SqliteCheckpointer
-from safeguard.graph.build import build_engagement_graph
+
+
+def __getattr__(name: str):
+    # Lazy so importing a lightweight submodule (e.g. graph.state, pulled by
+    # llm.planner) does not eagerly import graph.build -> llm.planner and form
+    # an import cycle. `from safeguard.graph import build_engagement_graph` works.
+    if name == "build_engagement_graph":
+        from safeguard.graph.build import build_engagement_graph
+        return build_engagement_graph
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "AgentState",

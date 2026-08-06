@@ -127,9 +127,26 @@ def _cmd_engage(args: argparse.Namespace) -> int:
         backend = oracle.connectors[0].backend
         sources = ", ".join(getattr(backend, "configured_sources", []))
         print(f"detection oracle: live ({sources})")
+
+    # Planner: deterministic RulePlanner by default; the sovereign LLM planner
+    # when requested and an endpoint is configured (it validates every proposal
+    # in code and falls back to the RulePlanner on any error).
+    planner = None
+    if getattr(args, "planner", "rule") == "llm":
+        from safeguard.llm.client import LLMClient
+        from safeguard.llm.planner import LLMPlanner, RulePlanner
+        client = LLMClient.from_settings(eng.settings)
+        if not client.configured:
+            print("LLM planner requested but SAFEGUARD_LLM_BASE_URL is unset; "
+                  "using the rule planner.", file=sys.stderr)
+        else:
+            planner = LLMPlanner(client, eng.registry,
+                                 fallback=RulePlanner(eng.registry))
+            print(f"planner: LLM ({eng.settings.llm_model})")
+
     cp_path = Path(args.runs_dir) / eng.roe.engagement_id / "checkpoints.db"
     orch = Orchestrator.build(eng, checkpointer=SqliteCheckpointer(cp_path),
-                              oracle=oracle)
+                              oracle=oracle, planner=planner)
 
     result = orch.run()
     print(f"engagement: {eng.roe.engagement_id}")
@@ -295,6 +312,9 @@ def build_parser() -> argparse.ArgumentParser:
     e = sub.add_parser("engage", parents=[common],
                        help="run a planner-driven engagement (recon->scan->report)")
     e.add_argument("--dry-run", action="store_true")
+    e.add_argument("--planner", choices=["rule", "llm"], default="rule",
+                   help="planner to drive the engagement (llm needs "
+                        "SAFEGUARD_LLM_BASE_URL; falls back to rule on error)")
     e.add_argument("--approve", default=None,
                    help="named approver to auto-sign-off a parked active step")
     e.set_defaults(func=_cmd_engage)
