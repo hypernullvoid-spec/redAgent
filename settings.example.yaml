@@ -89,6 +89,27 @@ sandbox:
     runtime_class: null                        # e.g. "gvisor" if RuntimeClass exists
     tool_service_account: "safeguard-tool"     # no-permission SA for tool Pods
 
+# Secret source. `env` (default) reads secrets from the process environment
+# (K8s Secrets / docker env). `vault` fetches them from HashiCorp Vault at
+# startup and injects them into the environment, so every *_env lookup below
+# keeps working — now sourced from Vault. Only the Vault address/token come from
+# the environment; the actual secrets never touch disk.
+secrets:
+  provider: "env"                  # env | vault
+  vault:
+    addr_env: "VAULT_ADDR"         # e.g. https://vault.internal:8200
+    token_env: "VAULT_TOKEN"       # a scoped, read-only Vault token
+    kv_mount: "secret"
+    kv_version: 2
+    verify_tls: true
+    # env var  ->  "kv/path#field" to fetch and inject
+    inject:
+      SAFEGUARD_DB_DSN:      "safeguard/db#dsn"
+      SAFEGUARD_TOKEN_ALICE: "safeguard/operators#alice"
+      SAFEGUARD_TOKEN_BOB:   "safeguard/operators#bob"
+      SAFEGUARD_TOKEN_CAROL: "safeguard/operators#carol"
+      SAFEGUARD_TOKEN_DAVE:  "safeguard/operators#dave"
+
 limits:
   global_kill_switch_enabled: true
   default_max_actions: 500

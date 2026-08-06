@@ -252,12 +252,19 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     from safeguard.api.auth import build_access_control
     from safeguard.api.control_plane import ControlPlane
     from safeguard.api.http import create_app
+    from safeguard.config.loader import load_settings
     from safeguard.observability.logging import configure as configure_logging
     from safeguard.oracle.factory import build_oracle_from_settings
     from safeguard.orchestrator import Orchestrator
+    from safeguard.secrets import bootstrap_secrets
     from safeguard.store import build_checkpointer
 
     configure_logging()
+    # Populate the environment from Vault (if configured) BEFORE anything reads a
+    # *_env value (operator tokens, DB DSN, connector creds). No-op for env mode.
+    injected = bootstrap_secrets(load_settings(_resolve(args.settings)))
+    if injected:
+        print(f"secrets: injected {injected} value(s) from Vault")
     eng = Engagement.build(
         roe_path=_resolve(args.roe), tools_path=_resolve(args.tools),
         settings_path=_resolve(args.settings), runs_dir=args.runs_dir)
