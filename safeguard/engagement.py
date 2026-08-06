@@ -23,7 +23,7 @@ from safeguard.safety.pipeline import SafetyPipeline
 from safeguard.safety.rate_limiter import RateLimiter
 from safeguard.safety.scope_guard import ScopeGuard
 from safeguard.tools.registry import ToolRegistry
-from safeguard.tools.runner import LocalSubprocessRunner, SandboxRunner
+from safeguard.tools.runner import SandboxRunner, build_runner
 
 
 @dataclass
@@ -57,7 +57,18 @@ class Engagement:
         tz = ZoneInfo(roe.timezone)
         approvals = ApprovalStore()
         kill = KillSwitch()
-        runner = runner or LocalSubprocessRunner(dry_run=dry_run)
+        # Runner is selected from settings (``sandbox.runtime``); an explicit
+        # ``runner`` still wins so tests and embedders can inject their own.
+        # The network the containers attach to is the ops-pinned, ROE-only
+        # egress network (defense in depth around ScopeGuard).
+        sandbox_cfg = (settings.raw.get("sandbox", {}) or {})
+        runner = runner or build_runner(
+            runtime=settings.sandbox_runtime,
+            dry_run=dry_run,
+            network=str(sandbox_cfg.get("network", "safeguard-egress")),
+            image_prefix=str(sandbox_cfg.get("image_prefix", "safeguard")),
+            image_tag=str(sandbox_cfg.get("image_tag", "latest")),
+        )
         evidence = EvidenceStore(run_path / "evidence")
 
         pipeline = SafetyPipeline(

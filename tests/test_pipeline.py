@@ -1,11 +1,8 @@
 """Phase 1 tests: Nmap adapter parsing + the full safety pipeline path
 (scope block, approval gate, kill switch, forbidden flag, happy path)."""
 
-from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from safeguard.safety.approvals import ApprovalStore, ApprovalDecision
-from safeguard.safety.killswitch import KillSwitch
 from safeguard.safety.pipeline import ActionRequest
 from safeguard.safety.scope_guard import Target
 from safeguard.tools.adapter import ToolInvocation

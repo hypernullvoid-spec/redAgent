@@ -188,7 +188,7 @@ def _cmd_engage(args: argparse.Namespace) -> int:
 
 def _cmd_scope_check(args: argparse.Namespace) -> int:
     from safeguard.config.loader import load_roe
-    from safeguard.safety.scope_guard import ScopeGuard
+    from safeguard.safety.scope_guard import ScopeGuard, Target
     from safeguard.safety.exceptions import SafetyViolation
 
     roe = load_roe(_resolve(args.roe))
@@ -205,7 +205,7 @@ def _cmd_scope_check(args: argparse.Namespace) -> int:
 
 def _cmd_audit_verify(args: argparse.Namespace) -> int:
     from safeguard.config.loader import load_roe
-    from safeguard.safety.audit import AuditLog, AuditEvent, GENESIS_HASH
+    from safeguard.safety.audit import AuditEvent, GENESIS_HASH
 
     roe = load_roe(_resolve(args.roe))
     log_path = Path(args.runs_dir) / roe.engagement_id / "audit.log.jsonl"

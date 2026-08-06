@@ -140,7 +140,6 @@ def test_white_box_engagement_scans_source_no_recon(make_pipeline):
     from safeguard.safety.killswitch import KillSwitch
     from safeguard.safety.audit import AuditLog
     from safeguard.safety.approvals import ApprovalStore
-    from safeguard.tools.runner import LocalSubprocessRunner
     from datetime import datetime
     from zoneinfo import ZoneInfo
     import itertools

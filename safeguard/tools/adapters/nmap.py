@@ -44,7 +44,6 @@ class NmapAdapter(ToolAdapter):
                 )
 
     def parse(self, invocation: ToolInvocation, result: CommandResult) -> ToolResult:
-        command = ["nmap"]  # placeholder; real command echoed by pipeline
         if result.timed_out:
             return ToolResult(
                 tool=self.name,

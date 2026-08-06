@@ -27,8 +27,18 @@ detection_oracle:                              # all connectors READ-ONLY
   correlation_window_seconds: 300
 
 sandbox:
-  runtime: "gvisor"                            # or "firecracker"
+  # runtime selects the tool runner:
+  #   local       - subprocess on the agent host (DEV ONLY, no isolation)
+  #   docker      - hardened ephemeral container per tool run (default for prod)
+  #   gvisor      - docker + --runtime=runsc (gVisor userspace kernel)
+  #   firecracker - docker + a Firecracker/microVM runtime shim
+  runtime: "docker"
   egress: "roe-pinned"                         # can only reach in-scope targets
+  # The default-deny docker network ops pre-create and pin to the ROE allowlist.
+  # Create it once per host, e.g.:  docker network create --internal safeguard-egress
+  network: "safeguard-egress"
+  image_prefix: "safeguard"                    # <prefix>/recon-runner:<tag>
+  image_tag: "latest"
 
 limits:
   global_kill_switch_enabled: true

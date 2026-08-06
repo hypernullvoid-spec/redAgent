@@ -1,12 +1,11 @@
 """Phase 4 tests: planner-driven passive engagement, the active-step approval
 interrupt + resume, checkpoint replay, and in-code validation of LLM proposals."""
 
-import pytest
 
 from safeguard.config.models import SafetyClass, ToolSpec
 from safeguard.graph.build import build_engagement_graph
 from safeguard.graph.checkpoint import InMemoryCheckpointer, SqliteCheckpointer
-from safeguard.graph.state import AgentState, PlanDecision
+from safeguard.graph.state import AgentState
 from safeguard.llm.planner import LLMPlanner, RulePlanner
 from safeguard.recon.flow import ReconFlow
 from safeguard.safety.approvals import ApprovalDecision, ApprovalStore

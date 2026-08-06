@@ -18,7 +18,7 @@ from typing import Optional
 from safeguard.intel.attack import AttackMap
 from safeguard.intel.nvd import LocalNVDMirror
 from safeguard.intel.risk import RiskScorer
-from safeguard.tools.schema import Finding, Severity
+from safeguard.tools.schema import Finding
 
 
 @dataclass

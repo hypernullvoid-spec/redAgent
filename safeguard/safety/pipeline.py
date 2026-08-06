@@ -10,11 +10,11 @@ true: an adapter is only ever executed from ``execute()`` below, after all gates
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Callable, Optional
 
-from safeguard.config.models import RulesOfEngagement, SafetyClass
+from safeguard.config.models import RulesOfEngagement
 from safeguard.safety.approvals import ApprovalStore
 from safeguard.safety.audit import AuditLog
 from safeguard.safety.exceptions import (
@@ -28,6 +28,8 @@ from safeguard.safety.scope_guard import ScopeGuard, Target
 from safeguard.tools.schema import ToolResult, ToolStatus
 
 if TYPE_CHECKING:  # avoids a tools <-> safety import cycle at module load
+    from safeguard.evidence import EvidenceStore
+    from safeguard.safety.profile import ProfileGuard
     from safeguard.tools.adapter import ToolAdapter, ToolInvocation
     from safeguard.tools.runner import SandboxRunner
 

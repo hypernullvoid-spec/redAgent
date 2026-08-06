@@ -1,0 +1,4 @@
+# Runtime dependencies (pinned for reproducible sovereign builds).
+# The safety core deliberately keeps a minimal dependency surface.
+PyYAML==6.0.2
+tzdata==2024.2 ; sys_platform == "win32"
