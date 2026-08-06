@@ -119,3 +119,17 @@ def test_approver_can_approve_operator_cannot(client):
     # alice is admin (approve allowed) -> 200
     assert c.post("/approvals/req1", json={"decision": "approved"},
                   headers=_h("tok-alice")).status_code == 200
+
+
+def test_approve_role_but_not_named_roe_approver_is_403_not_500():
+    """A user with the APPROVE role who is not a named ROE approver must get a
+    clean 403 (the orchestrator raises PermissionError), never an unhandled 500."""
+    class _RaisingOrch(_FakeOrchestrator):
+        def approve(self, request_id, *, approver, decision):
+            raise PermissionError(f"{approver!r} is not a named ROE approver")
+
+    auth, rbac = build_access_control(_OPS, _ENV)
+    app = create_app(ControlPlane(_RaisingOrch(), rbac), auth)
+    c = TestClient(app, raise_server_exceptions=False)
+    r = c.post("/approvals/req1", json={"decision": "approved"}, headers=_h("tok-alice"))
+    assert r.status_code == 403

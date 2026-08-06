@@ -65,10 +65,15 @@ def create_app(control_plane: "ControlPlane", authenticator: Authenticator):
             raise HTTPException(status_code=401, detail=str(exc)) from exc
 
     def _guard(fn):
-        """Translate an RBAC denial into 403 for any route handler."""
+        """Translate an authorization denial into 403 for any route handler.
+
+        Covers both the RBAC role check (AccessDenied) and the named-ROE-approver
+        check inside the orchestrator (PermissionError) — a user with the APPROVE
+        role who is not a named approver must get a clean 403, not an unhandled
+        500 that leaks an exception."""
         try:
             return fn()
-        except AccessDenied as exc:
+        except (AccessDenied, PermissionError) as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     from fastapi import Response
