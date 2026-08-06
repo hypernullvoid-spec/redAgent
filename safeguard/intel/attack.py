@@ -1,13 +1,18 @@
 """MITRE ATT&CK technique mapping (local).
 
-Maps a finding to ATT&CK techniques using local keyword rules (the offline STIX
-bundle stand-in). No runtime call to attack.mitre.org. Rules load from
-``config/intel/attack_map.yaml``; a built-in default set is used if the file is
-absent so the mapper always works.
+Maps a finding to ATT&CK techniques using local keyword rules. No runtime call
+to attack.mitre.org. Rules load from ``config/intel/attack_map.yaml``; a built-in
+default set is used if the file is absent so the mapper always works.
+
+When a real ATT&CK STIX catalog is present (written by ``safeguard intel-sync``,
+see :mod:`safeguard.intel.sync`), technique **names and tactics are grounded
+against MITRE's own data** rather than the strings hardcoded in the rules — so a
+rule can carry just a technique id and still emit the official name/tactic.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -17,6 +22,7 @@ import yaml
 from safeguard.tools.schema import Finding
 
 _DEFAULT_PATH = Path("config/intel/attack_map.yaml")
+_DEFAULT_CATALOG = Path("config/intel/attack_catalog.json")
 
 _BUILTIN_RULES = [
     {"match": ["exposed", "manager", "public-facing", "default credential"],
@@ -58,17 +64,41 @@ class Technique:
                 "tactic": self.tactic}
 
 
+def _load_catalog(path: str | Path) -> dict[str, dict]:
+    p = Path(path)
+    if not p.is_file():
+        return {}
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
 class AttackMap:
-    def __init__(self, rules: Optional[list[dict]] = None) -> None:
+    def __init__(self, rules: Optional[list[dict]] = None,
+                 catalog: Optional[dict[str, dict]] = None) -> None:
         self._rules = rules or _BUILTIN_RULES
+        # {technique_id: {"name", "tactic", ...}} from the real STIX bundle.
+        self._catalog = catalog or {}
 
     @classmethod
-    def from_file(cls, path: str | Path = _DEFAULT_PATH) -> "AttackMap":
+    def from_file(cls, path: str | Path = _DEFAULT_PATH,
+                  catalog_path: str | Path = _DEFAULT_CATALOG) -> "AttackMap":
+        catalog = _load_catalog(catalog_path)
         p = Path(path)
         if not p.is_file():
-            return cls(_BUILTIN_RULES)
+            return cls(_BUILTIN_RULES, catalog)
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-        return cls(data.get("rules", _BUILTIN_RULES))
+        return cls(data.get("rules", _BUILTIN_RULES), catalog)
+
+    def _technique(self, rule: dict) -> Technique:
+        """Prefer MITRE's grounded name/tactic; fall back to the rule's own."""
+        tid = rule["technique_id"]
+        cat = self._catalog.get(tid)
+        if cat:
+            return Technique(tid, cat.get("name") or rule.get("name", tid),
+                             cat.get("tactic") or rule.get("tactic", ""))
+        return Technique(tid, rule.get("name", tid), rule.get("tactic", ""))
 
     def map_finding(self, finding: Finding) -> list[Technique]:
         haystack = " ".join([
@@ -79,7 +109,7 @@ class AttackMap:
         seen: dict[str, Technique] = {}
         for rule in self._rules:
             if any(kw.lower() in haystack for kw in rule.get("match", [])):
-                t = Technique(rule["technique_id"], rule["name"], rule["tactic"])
+                t = self._technique(rule)
                 seen[t.technique_id] = t
         return list(seen.values())
 

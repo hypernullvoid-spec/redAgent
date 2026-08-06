@@ -17,6 +17,14 @@ intel:
   cve_backend: "local_nvd_mirror"              # no external NVD calls at runtime
   attack_backend: "local_stix_bundle"
   epss: "local"
+  # The out-of-band sync job (`safeguard intel-sync`) writes these; runtime only
+  # reads them. Point the *_url values at an internal sovereign mirror in prod.
+  mirror_db: "config/intel/nvd.db"             # SQLite mirror (NVD + EPSS)
+  attack_catalog: "config/intel/attack_catalog.json"
+  nvd_url: "https://services.nvd.nist.gov/rest/json/cves/2.0"
+  nvd_api_key_env: "NVD_API_KEY"               # optional; raises NVD rate limits
+  epss_url: "https://epss.cyentia.com/epss_scores-current.csv.gz"
+  attack_stix_url: "https://raw.githubusercontent.com/mitre/cti/master/enterprise-attack/enterprise-attack.json"
 
 detection_oracle:                              # all connectors READ-ONLY
   wazuh:    { url: "${SAFEGUARD_WAZUH_URL}",  auth_env: "SAFEGUARD_WAZUH_TOKEN" }

@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from safeguard.intel.attack import AttackMap
-from safeguard.intel.nvd import LocalNVDMirror
+from safeguard.intel.nvd import Mirror, open_mirror
 from safeguard.intel.risk import RiskScorer
 from safeguard.tools.schema import Finding
 
@@ -30,10 +30,12 @@ class EnrichmentResult:
 
 
 class Enricher:
-    def __init__(self, nvd: Optional[LocalNVDMirror] = None,
+    def __init__(self, nvd: Optional[Mirror] = None,
                  attack: Optional[AttackMap] = None,
                  scorer: Optional[RiskScorer] = None) -> None:
-        self.nvd = nvd or LocalNVDMirror.from_file()
+        # open_mirror() picks the synced SQLite mirror when present, else the
+        # shipped JSON sample — so enrichment scales without any call-site change.
+        self.nvd = nvd or open_mirror()
         self.attack = attack or AttackMap.from_file()
         self.scorer = scorer or RiskScorer()
 

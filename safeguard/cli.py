@@ -186,6 +186,40 @@ def _cmd_engage(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_intel_sync(args: argparse.Namespace) -> int:
+    """Populate the local CVE/EPSS/ATT&CK mirror (out-of-band, not runtime).
+
+        safeguard intel-sync --db config/intel/nvd.db [--nvd] [--epss] [--attack]
+                             [--days N] [--max-pages N]
+    """
+    from safeguard.intel.nvd import SqliteNVDMirror
+    from safeguard.intel.sync import AttackSync, EpssSync, NvdSync
+
+    do_all = not (args.nvd or args.epss or args.attack)
+    mirror = SqliteNVDMirror(args.db)
+
+    if args.nvd or do_all:
+        last = None
+        if args.days is not None:
+            from datetime import datetime, timedelta, timezone
+            since = datetime.now(timezone.utc) - timedelta(days=args.days)
+            last = since.strftime("%Y-%m-%dT%H:%M:%S.000")
+        print(f"[nvd] syncing (db={args.db}, incremental={bool(last)}, "
+              f"max_pages={args.max_pages})...")
+        res = NvdSync(mirror).sync(last_mod_start=last, max_pages=args.max_pages)
+        print(f"[nvd] upserted {res.upserted} CVEs over {res.pages} pages; "
+              f"mirror now holds {len(mirror)}")
+    if args.epss or do_all:
+        print("[epss] syncing exploit-likelihood scores...")
+        res = EpssSync(mirror).sync()
+        print(f"[epss] annotated {res.upserted} CVEs with EPSS")
+    if args.attack or do_all:
+        print("[attack] syncing MITRE ATT&CK technique catalog...")
+        res = AttackSync().sync()
+        print(f"[attack] wrote {res.upserted} techniques to the catalog")
+    return 0
+
+
 def _cmd_scope_check(args: argparse.Namespace) -> int:
     from safeguard.config.loader import load_roe
     from safeguard.safety.scope_guard import ScopeGuard, Target
@@ -255,6 +289,20 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--approve", default=None,
                    help="named approver to auto-sign-off a parked active step")
     e.set_defaults(func=_cmd_engage)
+
+    isync = sub.add_parser("intel-sync",
+                           help="populate the local CVE/EPSS/ATT&CK mirror")
+    isync.add_argument("--db", default="config/intel/nvd.db",
+                       help="path to the SQLite mirror to write")
+    isync.add_argument("--nvd", action="store_true", help="sync NVD CVE feed")
+    isync.add_argument("--epss", action="store_true", help="sync EPSS scores")
+    isync.add_argument("--attack", action="store_true",
+                       help="sync MITRE ATT&CK STIX catalog")
+    isync.add_argument("--days", type=int, default=None,
+                       help="incremental: only CVEs modified in the last N days")
+    isync.add_argument("--max-pages", type=int, default=None,
+                       help="cap NVD pages (for smoke runs)")
+    isync.set_defaults(func=_cmd_intel_sync)
 
     s = sub.add_parser("scope-check", parents=[common],
                        help="check a single target against the ROE")
