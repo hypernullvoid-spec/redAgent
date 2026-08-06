@@ -39,9 +39,18 @@ detection_oracle:                              # all connectors READ-ONLY
     pass_env: "SAFEGUARD_WAZUH_PASS"
     token_env: "SAFEGUARD_WAZUH_TOKEN"              # optional bearer alternative
     verify_tls: true                                # false only for self-signed lab
+  # WAF (ModSecurity/Coraza) audit events in a log store (OpenSearch/Elastic).
+  # A rule that merely matched -> DETECTED; a request the WAF dropped -> BLOCKED.
+  waf:
+    enabled: false
+    indexer_url: "${SAFEGUARD_WAF_INDEXER_URL}"     # e.g. https://logs.internal:9200
+    index_pattern: "modsec-*"
+    user_env: "SAFEGUARD_WAF_USER"                  # read-only service account
+    pass_env: "SAFEGUARD_WAF_PASS"
+    token_env: "SAFEGUARD_WAF_TOKEN"                # optional bearer alternative
+    verify_tls: true
   # The remaining sources register behind the same routing seam as they are
   # implemented; until then each reports as a real detection gap (MISSED).
-  waf:      { source: "coraza-logs" }          # ModSecurity/Coraza
   edr:      { source: "${SAFEGUARD_EDR_ENDPOINT}" }
   pam:      { source: "nandi", read_only: true }
   dam:      { source: "jatayoo", read_only: true }

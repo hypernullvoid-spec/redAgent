@@ -16,6 +16,7 @@ from typing import Optional
 from safeguard.config.models import Settings
 from safeguard.oracle.backends.http import HttpTransport
 from safeguard.oracle.backends.routing import RoutingTelemetryBackend
+from safeguard.oracle.backends.waf import WafTelemetryBackend
 from safeguard.oracle.backends.wazuh import WazuhTelemetryBackend
 from safeguard.oracle.oracle import DetectionOracle
 
@@ -41,7 +42,20 @@ def build_oracle_from_settings(
             verify_tls=bool(wz.get("verify_tls", True)),
         ))
 
-    # (WAF / EDR / PAM / DAM backends register here as they are implemented.)
+    waf = cfg.get("waf", {}) or {}
+    waf_url = waf.get("indexer_url") or waf.get("url")
+    if waf.get("enabled") and waf_url:
+        routing.register("waf", WafTelemetryBackend(
+            waf_url,
+            index_pattern=str(waf.get("index_pattern", "modsec-*")),
+            transport=transport,
+            user_env=waf.get("user_env"),
+            pass_env=waf.get("pass_env"),
+            token_env=waf.get("token_env"),
+            verify_tls=bool(waf.get("verify_tls", True)),
+        ))
+
+    # (EDR / PAM / DAM backends register here as they are implemented.)
 
     if not routing.configured_sources:
         return None
