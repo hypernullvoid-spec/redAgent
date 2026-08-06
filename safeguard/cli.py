@@ -112,6 +112,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
 def _cmd_engage(args: argparse.Namespace) -> int:
     """Planner-driven engagement: recon -> scan -> (gated validate) -> report."""
     from safeguard.graph.checkpoint import SqliteCheckpointer
+    from safeguard.oracle.factory import build_oracle_from_settings
     from safeguard.orchestrator import Orchestrator
     from safeguard.safety.approvals import ApprovalDecision
 
@@ -119,8 +120,16 @@ def _cmd_engage(args: argparse.Namespace) -> int:
         roe_path=_resolve(args.roe), tools_path=_resolve(args.tools),
         settings_path=_resolve(args.settings), runs_dir=args.runs_dir,
         dry_run=args.dry_run)
+    # Real Detection Oracle when a defensive stack is configured, else None
+    # (engagement runs unchanged — detections simply report as gaps).
+    oracle = build_oracle_from_settings(eng.settings)
+    if oracle is not None:
+        backend = oracle.connectors[0].backend
+        sources = ", ".join(getattr(backend, "configured_sources", []))
+        print(f"detection oracle: live ({sources})")
     cp_path = Path(args.runs_dir) / eng.roe.engagement_id / "checkpoints.db"
-    orch = Orchestrator.build(eng, checkpointer=SqliteCheckpointer(cp_path))
+    orch = Orchestrator.build(eng, checkpointer=SqliteCheckpointer(cp_path),
+                              oracle=oracle)
 
     result = orch.run()
     print(f"engagement: {eng.roe.engagement_id}")

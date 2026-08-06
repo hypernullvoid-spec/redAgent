@@ -27,12 +27,24 @@ intel:
   attack_stix_url: "https://raw.githubusercontent.com/mitre/cti/master/enterprise-attack/enterprise-attack.json"
 
 detection_oracle:                              # all connectors READ-ONLY
-  wazuh:    { url: "${SAFEGUARD_WAZUH_URL}",  auth_env: "SAFEGUARD_WAZUH_TOKEN" }
+  correlation_window_seconds: 300
+  # Wazuh alerts live in the Indexer (OpenSearch), not the manager API. Point
+  # indexer_url at it and use a DEDICATED READ-ONLY account. Set enabled: true
+  # to activate the live connector; leave false for offline/dev runs.
+  wazuh:
+    enabled: false
+    indexer_url: "${SAFEGUARD_WAZUH_INDEXER_URL}"   # e.g. https://wazuh.indexer:9200
+    index_pattern: "wazuh-alerts-*"
+    user_env: "SAFEGUARD_WAZUH_USER"                # read-only service account
+    pass_env: "SAFEGUARD_WAZUH_PASS"
+    token_env: "SAFEGUARD_WAZUH_TOKEN"              # optional bearer alternative
+    verify_tls: true                                # false only for self-signed lab
+  # The remaining sources register behind the same routing seam as they are
+  # implemented; until then each reports as a real detection gap (MISSED).
   waf:      { source: "coraza-logs" }          # ModSecurity/Coraza
   edr:      { source: "${SAFEGUARD_EDR_ENDPOINT}" }
   pam:      { source: "nandi", read_only: true }
   dam:      { source: "jatayoo", read_only: true }
-  correlation_window_seconds: 300
 
 sandbox:
   # runtime selects the tool runner:
