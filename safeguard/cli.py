@@ -252,10 +252,12 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     from safeguard.api.auth import build_access_control
     from safeguard.api.control_plane import ControlPlane
     from safeguard.api.http import create_app
+    from safeguard.observability.logging import configure as configure_logging
     from safeguard.oracle.factory import build_oracle_from_settings
     from safeguard.orchestrator import Orchestrator
     from safeguard.store import build_checkpointer
 
+    configure_logging()
     eng = Engagement.build(
         roe_path=_resolve(args.roe), tools_path=_resolve(args.tools),
         settings_path=_resolve(args.settings), runs_dir=args.runs_dir)
@@ -269,7 +271,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     cp_path = Path(args.runs_dir) / eng.roe.engagement_id / "checkpoints.db"
     checkpointer = build_checkpointer(eng.settings, sqlite_path=cp_path)
     orch = Orchestrator.build(eng, checkpointer=checkpointer, oracle=oracle)
-    app = create_app(ControlPlane(orch, rbac), authenticator)
+    # Share the engagement's metrics registry so /metrics reflects tool activity.
+    app = create_app(ControlPlane(orch, rbac, metrics=eng.metrics), authenticator)
     try:
         import uvicorn
     except ModuleNotFoundError:

@@ -29,6 +29,7 @@ from safeguard.tools.schema import ToolResult, ToolStatus
 
 if TYPE_CHECKING:  # avoids a tools <-> safety import cycle at module load
     from safeguard.evidence import EvidenceStore
+    from safeguard.observability.metrics import Metrics
     from safeguard.safety.profile import ProfileGuard
     from safeguard.tools.adapter import ToolAdapter, ToolInvocation
     from safeguard.tools.runner import SandboxRunner
@@ -67,10 +68,12 @@ class SafetyPipeline:
         approvals: Optional[ApprovalStore] = None,
         profile_guard: Optional["ProfileGuard"] = None,
         evidence: Optional["EvidenceStore"] = None,
+        metrics: Optional["Metrics"] = None,
         now_fn: NowFn,
         monotonic_fn: MonotonicFn,
         run_timeout: float = 300.0,
     ) -> None:
+        from safeguard.observability.metrics import Metrics
         from safeguard.safety.profile import ProfileGuard
 
         self.roe = roe
@@ -82,6 +85,7 @@ class SafetyPipeline:
         self.approvals = approvals or ApprovalStore()
         self.profile = profile_guard or ProfileGuard(roe.profile)
         self.evidence = evidence
+        self.metrics = metrics or Metrics()
         self._now = now_fn
         self._monotonic = monotonic_fn
         self.run_timeout = run_timeout
@@ -117,6 +121,7 @@ class SafetyPipeline:
             safety_class=adapter.safety_class.value,
             params=inv.params,
         )
+        self.metrics.incr("tool_proposed_total", tool=adapter.name)
         try:
             # 1. Kill switch (checked first — a hard stop dominates everything).
             if self.kill.engaged:
@@ -146,6 +151,7 @@ class SafetyPipeline:
             # 6. Rate / blast-radius limiter.
             self.rate.acquire(inv.target, self._monotonic())
         except SafetyViolation as sv:
+            self.metrics.incr("tool_denied_total", reason=type(sv).__name__)
             head = self._audit(
                 "system",
                 "tool.denied",
@@ -195,6 +201,11 @@ class SafetyPipeline:
         finally:
             self.rate.release(inv.target)
 
+        self.metrics.incr("tool_result_total", status=result.status.value)
+        if result.findings:
+            self.metrics.incr("findings_total", float(len(result.findings)))
+        if result.assets:
+            self.metrics.incr("assets_total", float(len(result.assets)))
         head = self._audit(
             req.actor,
             "tool.result",

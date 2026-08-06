@@ -71,9 +71,18 @@ def create_app(control_plane: "ControlPlane", authenticator: Authenticator):
         except AccessDenied as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
 
+    from fastapi import Response
+
     @app.get("/healthz")
     def healthz():
         return {"status": "ok"}
+
+    @app.get("/metrics")
+    def metrics(p: Principal = Depends(principal)):
+        # Prometheus text exposition. Authenticated (any valid principal, e.g. a
+        # dedicated viewer/scrape token) so operational data isn't world-readable.
+        body = control_plane.metrics.prometheus()
+        return Response(content=body, media_type="text/plain; version=0.0.4")
 
     @app.get("/whoami")
     def whoami(p: Principal = Depends(principal)):

@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from safeguard.config.loader import load_roe, load_settings
 from safeguard.config.models import RulesOfEngagement, Settings
 from safeguard.evidence import EvidenceStore
+from safeguard.observability.metrics import Metrics
 from safeguard.safety.approvals import ApprovalStore
 from safeguard.safety.profile import ProfileGuard
 from safeguard.store import build_approval_store
@@ -36,6 +37,7 @@ class Engagement:
     kill_switch: KillSwitch
     approvals: ApprovalStore
     audit: AuditLog
+    metrics: Metrics
 
     @classmethod
     def build(
@@ -86,6 +88,7 @@ class Engagement:
             service_account=k8s_cfg.get("tool_service_account"),
         )
         evidence = EvidenceStore(run_path / "evidence")
+        metrics = Metrics()
 
         pipeline = SafetyPipeline(
             roe=roe,
@@ -97,6 +100,7 @@ class Engagement:
             approvals=approvals,
             profile_guard=ProfileGuard(roe.profile),
             evidence=evidence,
+            metrics=metrics,
             now_fn=lambda: datetime.now(tz),
             monotonic_fn=time.monotonic,
             run_timeout=float(settings.tool_timeout_seconds),
@@ -109,4 +113,5 @@ class Engagement:
             kill_switch=kill,
             approvals=approvals,
             audit=audit,
+            metrics=metrics,
         )
