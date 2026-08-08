@@ -21,6 +21,7 @@ from safeguard.graph.engine import END, GraphInterrupt, StateGraph
 from safeguard.graph.state import AgentState, PlanDecision
 from safeguard.llm.planner import Planner, RulePlanner
 from safeguard.recon.flow import ReconFlow
+from safeguard.recon.web import web_endpoints
 from safeguard.safety.approvals import ApprovalStore
 from datetime import datetime
 
@@ -31,6 +32,7 @@ from safeguard.oracle.coverage import CoverageMatrix
 from safeguard.oracle.models import DetectionResult, Verdict
 from safeguard.oracle.oracle import DetectionOracle
 from safeguard.safety.audit import AuditLog
+from safeguard.probe.flow import ProbeFlow
 from safeguard.scan.flow import ScanFlow
 from safeguard.validate.flow import ValidateFlow
 
@@ -44,6 +46,7 @@ def build_engagement_graph(
     approvals: Optional[ApprovalStore] = None,
     audit: Optional[AuditLog] = None,
     validate_flow: Optional["ValidateFlow"] = None,
+    probe_flow: Optional["ProbeFlow"] = None,
     enricher: Optional["Enricher"] = None,
     correlator: Optional["AttackPathCorrelator"] = None,
     verifier: Optional["NumericClaimVerifier"] = None,
@@ -60,7 +63,7 @@ def build_engagement_graph(
     action_time = datetime.fromisoformat(now_iso)
 
     # Phase → ATT&CK technique the Oracle correlates against.
-    _PHASE_TECHNIQUE = {"recon": "T1046", "scan": "T1595"}
+    _PHASE_TECHNIQUE = {"recon": "T1046", "scan": "T1595", "probe": "T1190"}
 
     # Mode-aware default scan plans (overridable via scan_plan).
     _SCAN_BY_MODE = {
@@ -71,7 +74,9 @@ def build_engagement_graph(
 
     def _scan_plan_and_targets(state: AgentState) -> tuple[list[str], list[str]]:
         mode = roe.mode.value
-        endpoints = [a.address for a in state.inventory.by_type("endpoint")]
+        # Web scanners need http(s)://host:port URLs derived from discovery, not
+        # the bare ROE CIDR (which would only ever probe :80/:443).
+        endpoints = web_endpoints(state.inventory)
         if scan_plan is not None:
             return scan_plan, (endpoints or state.targets)
         plan = _SCAN_BY_MODE.get(mode, _SCAN_BY_MODE["black_box"])
@@ -163,6 +168,9 @@ def build_engagement_graph(
             state.pending_approval = {
                 "request_id": req.request_id, "tool": req.tool,
                 "target": req.target, "technique": req.technique,
+                # which active phase this approval unlocks: 'validate' | 'probe'
+                "kind": decision.action if decision.action in ("validate", "probe")
+                else "validate",
                 "decision": "pending"}
             _audit("approval.requested", request_id=req.request_id,
                    tool=req.tool, target=req.target)
@@ -210,6 +218,29 @@ def build_engagement_graph(
                    approver=pa.get("approver"))
         state.pending_approval = None
 
+    def probe_node(state: AgentState) -> None:
+        state.phase = "probe"
+        pa = state.pending_approval or {}
+        target = pa.get("target")
+        if probe_flow is not None and target:
+            report = probe_flow.run(
+                target=target, approval_id=pa.get("request_id"),
+                budget_left=max(0, state.max_actions - state.actions_spent),
+                rationale=(state.last_decision.rationale
+                           if state.last_decision else ""))
+            for f in report.findings:
+                state.ledger.add(f)
+            state.actions_spent += report.steps
+            _audit("probe.ran", target=target, steps=report.steps,
+                   blocked=report.blocked, findings=len(report.findings),
+                   reason=report.stopped_reason, approver=pa.get("approver"))
+            # Oracle: did the Blue Team stack catch the reasoning-probe traffic?
+            _observe(state, "probe", [target], _PHASE_TECHNIQUE["probe"])
+        else:
+            _audit("probe.skipped", target=target,
+                   reason="no probe_flow wired")
+        state.pending_approval = None
+
     def report_node(state: AgentState) -> None:
         state.phase = "report"
         # Numeric-claim verifier: every CVE in the findings must be grounded.
@@ -251,12 +282,16 @@ def build_engagement_graph(
         action = (state.last_decision.action if state.last_decision else "report")
         return {
             "recon": "recon", "scan": "scan", "correlate": "correlate",
-            "validate": "approval_gate", "report": "report",
+            "probe": "approval_gate", "validate": "approval_gate",
+            "report": "report",
         }.get(action, "report")
 
     def route_from_gate(state: AgentState) -> str:
         pa = state.pending_approval or {}
-        return "validate" if pa.get("decision") == "approved" else "planner"
+        if pa.get("decision") != "approved":
+            return "planner"
+        # Route to the phase this approval unlocked (probe or validate).
+        return pa.get("kind", "validate")
 
     g = StateGraph()
     g.add_node("planner", planner_node)
@@ -265,6 +300,7 @@ def build_engagement_graph(
     g.add_node("correlate", correlate_node)
     g.add_node("approval_gate", approval_gate_node)
     g.add_node("validate", validate_node)
+    g.add_node("probe", probe_node)
     g.add_node("report", report_node)
 
     g.set_entry("planner")
@@ -274,5 +310,6 @@ def build_engagement_graph(
     g.add_edge("correlate", "planner")
     g.add_conditional_edges("approval_gate", route_from_gate)
     g.add_edge("validate", "planner")
+    g.add_edge("probe", "planner")
     g.add_edge("report", END)
     return g

@@ -1,0 +1,81 @@
+# Tool-runner resources for sandbox.runtime = kubernetes.
+# The agent (ServiceAccount: safeguard-agent) creates one hardened Pod per tool
+# invocation, waits, reads logs, deletes it. These manifests scope that power
+# tightly and pin tool-Pod egress the way the --internal docker network does.
+---
+# The tool Pods run as this ServiceAccount, which has NO permissions and whose
+# token is never mounted (automountServiceAccountToken: false on the Pod). A
+# compromised tool therefore holds no cluster credentials.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: safeguard-tool
+  namespace: safeguard
+automountServiceAccountToken: false
+---
+# Least-privilege: the agent may only manage Pods (and read their logs) in its
+# own namespace — nothing cluster-wide, no secrets, no exec.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: safeguard-tool-runner
+  namespace: safeguard
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: safeguard-agent-tool-runner
+  namespace: safeguard
+subjects:
+  - kind: ServiceAccount
+    name: safeguard-agent
+    namespace: safeguard
+roleRef:
+  kind: Role
+  name: safeguard-tool-runner
+  apiGroup: rbac.authorization.k8s.io
+---
+# Egress pinning — the cluster analogue of `docker network --internal`. Default
+# is deny-all egress for tool Pods except DNS. The application-layer ScopeGuard
+# is the PRIMARY scope control; this is defense in depth. Because ROE scope is
+# per-engagement, add the in-scope CIDRs below (or have the control plane manage
+# a per-engagement NetworkPolicy). Until a scope block is added, tool Pods can
+# resolve DNS but reach no targets — fail closed.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: safeguard-tool-egress
+  namespace: safeguard
+spec:
+  podSelector:
+    matchLabels:
+      app: safeguard-tool
+  policyTypes: ["Ingress", "Egress"]
+  ingress: []          # no inbound to tool Pods
+  egress:
+    - to:              # DNS only
+        - namespaceSelector: {}
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    # ---- ROE scope (uncomment + set per engagement) ----
+    # - to:
+    #     - ipBlock:
+    #         cidr: 10.20.30.0/24        # an in-scope range from the ROE
+    #   # (repeat per in-scope CIDR; never a broad 0.0.0.0/0)
+---
+# Optional: run tool Pods under gVisor for a userspace kernel. Requires the
+# runsc handler installed on nodes. Set sandbox.kubernetes.runtime_class: gvisor
+# in settings to use it.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc

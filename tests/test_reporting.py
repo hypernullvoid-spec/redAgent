@@ -88,7 +88,7 @@ def test_numeric_verifier_flags_ungrounded_cve_in_report():
 # -- writer --------------------------------------------------------------
 def test_bundle_writes_files(tmp_path):
     bundle = Reporter().build(_state())
-    paths = bundle.write(tmp_path / "report")
+    bundle.write(tmp_path / "report")
     assert (tmp_path / "report" / "report.json").is_file()
     assert (tmp_path / "report" / "detection_gap_report.md").is_file()
     import json

@@ -1,0 +1,93 @@
+# Single-host deployment of the Safeguard control process + durable Postgres.
+#
+#   cd deploy && docker compose up --build
+#
+# What this runs:
+#   * postgres — durable checkpoints + approval queue (survives restarts).
+#   * agent    — the control process: orchestrator + authenticated HTTP control
+#                plane. It NEVER runs security tools itself; it spawns hardened
+#                recon/scan runner containers via the Docker socket, attaching
+#                them to the ops-pinned `safeguard-egress` network.
+#
+# TRUST TRADEOFF (read this): the agent mounts the host Docker socket so it can
+# launch tool containers. That socket is root-equivalent on the host. This is
+# acceptable only because the agent image is ours and the offensive capability
+# is already gated (scope/approvals/non-destructive/kill-switch/audit). In a
+# hardened deployment, replace the bind mount with a rootless/proxied daemon
+# (e.g. docker-socket-proxy restricted to create/attach, or a rootless dockerd),
+# and run tool pods under gVisor. See deploy/k8s for the pod-per-tool model.
+#
+# Secrets: set these in a `.env` file next to this compose file (never commit it):
+#   POSTGRES_PASSWORD, SAFEGUARD_TOKEN_ALICE/BOB/CAROL/DAVE
+# The DB DSN is derived from POSTGRES_PASSWORD below.
+
+name: safeguard
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: safeguard
+      POSTGRES_USER: safeguard
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Idempotent schema pre-provision (also created by the app at boot).
+      - ./init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U safeguard -d safeguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  agent:
+    build:
+      context: ..
+      dockerfile: sandbox/agent.Dockerfile
+    image: safeguard/agent:latest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Flip durable state on and point it at the compose Postgres.
+      SAFEGUARD_STATE_BACKEND: postgres
+      SAFEGUARD_DB_DSN: postgresql://safeguard:${POSTGRES_PASSWORD}@postgres:5432/safeguard
+      # Operator bearer tokens (identity+RBAC comes from settings `operators:`).
+      SAFEGUARD_TOKEN_ALICE: ${SAFEGUARD_TOKEN_ALICE:?set operator tokens in deploy/.env}
+      SAFEGUARD_TOKEN_BOB: ${SAFEGUARD_TOKEN_BOB:?}
+      SAFEGUARD_TOKEN_CAROL: ${SAFEGUARD_TOKEN_CAROL:?}
+      SAFEGUARD_TOKEN_DAVE: ${SAFEGUARD_TOKEN_DAVE:?}
+    command:
+      - serve
+      - --roe=config/roe.juiceshop.yaml
+      - --settings=settings.example.yaml
+      - --host=0.0.0.0
+      - --port=8080
+    ports:
+      - "127.0.0.1:8080:8080"   # bind to loopback; front with a TLS proxy
+    volumes:
+      # Root-equivalent on the host — see the trust tradeoff note above.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Persist run artifacts (reports, evidence, audit log) outside the container.
+      - runs:/app/runs
+    networks:
+      - backend
+    restart: unless-stopped
+
+networks:
+  # agent <-> postgres. Ordinary bridge; not the tool-egress network.
+  backend:
+    driver: bridge
+  # The ops-pinned, internet-less egress network the agent attaches tool
+  # containers to. Pre-created out of band so its policy is owned by ops:
+  #   docker network create --internal safeguard-egress
+  # Declared external so compose never (re)creates or deletes it.
+  safeguard-egress:
+    external: true
+
+volumes:
+  pgdata:
+  runs:

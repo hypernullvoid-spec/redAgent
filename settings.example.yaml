@@ -17,22 +17,126 @@ intel:
   cve_backend: "local_nvd_mirror"              # no external NVD calls at runtime
   attack_backend: "local_stix_bundle"
   epss: "local"
+  # The out-of-band sync job (`safeguard intel-sync`) writes these; runtime only
+  # reads them. Point the *_url values at an internal sovereign mirror in prod.
+  mirror_db: "config/intel/nvd.db"             # SQLite mirror (NVD + EPSS)
+  attack_catalog: "config/intel/attack_catalog.json"
+  nvd_url: "https://services.nvd.nist.gov/rest/json/cves/2.0"
+  nvd_api_key_env: "NVD_API_KEY"               # optional; raises NVD rate limits
+  epss_url: "https://epss.cyentia.com/epss_scores-current.csv.gz"
+  attack_stix_url: "https://raw.githubusercontent.com/mitre/cti/master/enterprise-attack/enterprise-attack.json"
 
 detection_oracle:                              # all connectors READ-ONLY
-  wazuh:    { url: "${SAFEGUARD_WAZUH_URL}",  auth_env: "SAFEGUARD_WAZUH_TOKEN" }
-  waf:      { source: "coraza-logs" }          # ModSecurity/Coraza
-  edr:      { source: "${SAFEGUARD_EDR_ENDPOINT}" }
+  correlation_window_seconds: 300
+  # Wazuh alerts live in the Indexer (OpenSearch), not the manager API. Point
+  # indexer_url at it and use a DEDICATED READ-ONLY account. Set enabled: true
+  # to activate the live connector; leave false for offline/dev runs.
+  wazuh:
+    enabled: false
+    indexer_url: "${SAFEGUARD_WAZUH_INDEXER_URL}"   # e.g. https://wazuh.indexer:9200
+    index_pattern: "wazuh-alerts-*"
+    user_env: "SAFEGUARD_WAZUH_USER"                # read-only service account
+    pass_env: "SAFEGUARD_WAZUH_PASS"
+    token_env: "SAFEGUARD_WAZUH_TOKEN"              # optional bearer alternative
+    verify_tls: true                                # false only for self-signed lab
+  # WAF (ModSecurity/Coraza) audit events in a log store (OpenSearch/Elastic).
+  # A rule that merely matched -> DETECTED; a request the WAF dropped -> BLOCKED.
+  waf:
+    enabled: false
+    indexer_url: "${SAFEGUARD_WAF_INDEXER_URL}"     # e.g. https://logs.internal:9200
+    index_pattern: "modsec-*"
+    user_env: "SAFEGUARD_WAF_USER"                  # read-only service account
+    pass_env: "SAFEGUARD_WAF_PASS"
+    token_env: "SAFEGUARD_WAF_TOKEN"                # optional bearer alternative
+    verify_tls: true
+  # EDR alerts in a log store. A detection that fired -> DETECTED; a process/
+  # behaviour that was contained/quarantined/killed -> BLOCKED.
+  edr:
+    enabled: false
+    indexer_url: "${SAFEGUARD_EDR_INDEXER_URL}"     # e.g. https://logs.internal:9200
+    index_pattern: "edr-alerts-*"
+    user_env: "SAFEGUARD_EDR_USER"                  # read-only service account
+    pass_env: "SAFEGUARD_EDR_PASS"
+    token_env: "SAFEGUARD_EDR_TOKEN"                # optional bearer alternative
+    verify_tls: true
+  # PAM/DAM register behind the same routing seam as they are implemented; until
+  # then each reports as a real detection gap (MISSED).
   pam:      { source: "nandi", read_only: true }
   dam:      { source: "jatayoo", read_only: true }
-  correlation_window_seconds: 300
 
 sandbox:
-  runtime: "gvisor"                            # or "firecracker"
+  # runtime selects the tool runner:
+  #   local       - subprocess on the agent host (DEV ONLY, no isolation)
+  #   docker      - hardened ephemeral container per tool run (default for prod)
+  #   gvisor      - docker + --runtime=runsc (gVisor userspace kernel)
+  #   firecracker - docker + a Firecracker/microVM runtime shim
+  #   kubernetes  - one hardened Pod per tool run (in-cluster; no docker socket)
+  runtime: "docker"
   egress: "roe-pinned"                         # can only reach in-scope targets
+  # The default-deny docker network ops pre-create and pin to the ROE allowlist.
+  # Create it once per host, e.g.:  docker network create --internal safeguard-egress
+  network: "safeguard-egress"
+  image_prefix: "safeguard"                    # <prefix>/recon-runner:<tag>
+  image_tag: "latest"
+  limits:                                      # per-tool-container resource ceilings
+    memory: "2g"                               # nuclei loads 1000s of templates
+    cpus: "2.0"
+    pids: 1024
+  # Used only when runtime: kubernetes. Egress pinning is a NetworkPolicy (see
+  # deploy/k8s); runtime_class points at a gVisor RuntimeClass if installed.
+  kubernetes:
+    namespace: "safeguard"
+    runtime_class: null                        # e.g. "gvisor" if RuntimeClass exists
+    tool_service_account: "safeguard-tool"     # no-permission SA for tool Pods
+
+# Secret source. `env` (default) reads secrets from the process environment
+# (K8s Secrets / docker env). `vault` fetches them from HashiCorp Vault at
+# startup and injects them into the environment, so every *_env lookup below
+# keeps working — now sourced from Vault. Only the Vault address/token come from
+# the environment; the actual secrets never touch disk.
+secrets:
+  provider: "env"                  # env | vault
+  vault:
+    addr_env: "VAULT_ADDR"         # e.g. https://vault.internal:8200
+    token_env: "VAULT_TOKEN"       # a scoped, read-only Vault token
+    kv_mount: "secret"
+    kv_version: 2
+    verify_tls: true
+    # env var  ->  "kv/path#field" to fetch and inject
+    inject:
+      SAFEGUARD_DB_DSN:      "safeguard/db#dsn"
+      SAFEGUARD_TOKEN_ALICE: "safeguard/operators#alice"
+      SAFEGUARD_TOKEN_BOB:   "safeguard/operators#bob"
+      SAFEGUARD_TOKEN_CAROL: "safeguard/operators#carol"
+      SAFEGUARD_TOKEN_DAVE:  "safeguard/operators#dave"
 
 limits:
   global_kill_switch_enabled: true
   default_max_actions: 500
+  tool_timeout_seconds: 900        # per-tool sandbox timeout (nuclei full scans)
+
+# Durable state backend. Checkpoints (resume/replay) and the human-in-the-loop
+# approval queue live here. Defaults are sovereign/local (SQLite + in-memory);
+# a deployed, multi-replica service should use "postgres" so a parked engagement
+# survives a restart and can be approved by any replica.
+#   backend: "sqlite" | "postgres" — sovereign local default; deployment sets
+#            SAFEGUARD_STATE_BACKEND=postgres (see deploy/).
+#   dsn_env: name of the env var / secret holding the Postgres DSN
+#            (e.g. postgresql://user:pass@host:5432/safeguard). The DSN itself is
+#            NEVER inlined here. Needs the `deploy` extra: pip install '.[deploy]'.
+state:
+  backend: "${SAFEGUARD_STATE_BACKEND:-sqlite}"
+  dsn_env: "SAFEGUARD_DB_DSN"
+
+# Control-plane operators: identity + role + the env var holding their bearer
+# token. Tokens are NEVER stored here — only the name of the secret. One block
+# builds both authentication (token -> operator) and RBAC (operator -> role).
+# Roles: admin | operator | approver | viewer (least privilege).
+operators:
+  alice:   { role: "admin",    token_env: "SAFEGUARD_TOKEN_ALICE" }
+  bob:     { role: "operator", token_env: "SAFEGUARD_TOKEN_BOB" }
+  carol:   { role: "approver", token_env: "SAFEGUARD_TOKEN_CAROL" }
+  dave:    { role: "viewer",   token_env: "SAFEGUARD_TOKEN_DAVE" }
 
 audit:
   backend: "append_only_hash_chain"

@@ -1,0 +1,131 @@
+# The Safeguard control process: orchestrator + authenticated HTTP control plane.
+#
+# Runs `safeguard serve`. It does NOT run security tools in this pod; those are
+# spawned as separate, hardened, short-lived tool pods (recon/scan runners).
+#
+# IMPORTANT — tool execution in Kubernetes: the Docker-socket model used in
+# docker-compose does NOT apply here (there is no host Docker socket in a
+# containerd cluster, and mounting one would be a serious escape risk). The
+# production model is pod-per-tool: the agent creates in-scope tool Pods via the
+# Kubernetes API using a tightly-scoped ServiceAccount (create/get/delete Pods in
+# this namespace only), with those Pods pinned to a restrictive NetworkPolicy
+# (egress only to in-scope targets) and run under a gVisor RuntimeClass. That
+# runner-launcher backend is future work (see HANDOFF §2); this Deployment stands
+# up the control plane and durable state today. The single replica below avoids
+# duplicate scheduling of engagements until leader-election is added.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: safeguard-agent
+  namespace: safeguard
+  labels:
+    app.kubernetes.io/name: safeguard
+    app.kubernetes.io/component: agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: agent
+  strategy:
+    type: Recreate      # durable state is shared; avoid two writers mid-rollout
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: safeguard
+        app.kubernetes.io/component: agent
+    spec:
+      serviceAccountName: safeguard-agent
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001         # matches the agent image's `safeguard` user
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          image: safeguard/agent:latest
+          imagePullPolicy: IfNotPresent
+          args:
+            - serve
+            - --roe=/etc/safeguard/roe.yaml
+            - --tools=/etc/safeguard/tools.yaml
+            - --settings=/etc/safeguard/settings.yaml
+            - --host=0.0.0.0
+            - --port=8080
+            - --runs-dir=/data/runs
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: SAFEGUARD_STATE_BACKEND
+              value: postgres
+            - name: SAFEGUARD_DB_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: safeguard-secrets
+                  key: SAFEGUARD_DB_DSN
+            - name: SAFEGUARD_TOKEN_ALICE
+              valueFrom: { secretKeyRef: { name: safeguard-secrets, key: SAFEGUARD_TOKEN_ALICE } }
+            - name: SAFEGUARD_TOKEN_BOB
+              valueFrom: { secretKeyRef: { name: safeguard-secrets, key: SAFEGUARD_TOKEN_BOB } }
+            - name: SAFEGUARD_TOKEN_CAROL
+              valueFrom: { secretKeyRef: { name: safeguard-secrets, key: SAFEGUARD_TOKEN_CAROL } }
+            - name: SAFEGUARD_TOKEN_DAVE
+              valueFrom: { secretKeyRef: { name: safeguard-secrets, key: SAFEGUARD_TOKEN_DAVE } }
+          volumeMounts:
+            - name: config
+              mountPath: /etc/safeguard
+              readOnly: true
+            - name: runs
+              mountPath: /data/runs
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "512Mi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+      volumes:
+        - name: config
+          configMap:
+            name: safeguard-config
+        - name: runs
+          persistentVolumeClaim:
+            claimName: safeguard-runs
+---
+# Run artifacts (reports, evidence, hash-chained audit log) outside the pod.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: safeguard-runs
+  namespace: safeguard
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 5Gi
+---
+# Minimal ServiceAccount for the agent. The pod-per-tool launcher (future work)
+# will bind a Role granting create/get/delete on Pods in THIS namespace only.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: safeguard-agent
+  namespace: safeguard

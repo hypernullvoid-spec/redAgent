@@ -37,3 +37,8 @@ class ForbiddenFlag(SafetyViolation):
 
 class ProfileViolation(SafetyViolation):
     """A command contained a destructive token forbidden by the active profile."""
+
+
+class HttpPolicyViolation(SafetyViolation):
+    """A composed HTTP probe violated the non-destructive request firewall
+    (mutating method, destructive payload, bad scheme, or size ceiling)."""

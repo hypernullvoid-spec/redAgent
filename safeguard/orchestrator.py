@@ -21,7 +21,9 @@ from safeguard.graph.build import build_engagement_graph
 from safeguard.graph.checkpoint import Checkpointer, InMemoryCheckpointer
 from safeguard.graph.engine import CompiledGraph, InvokeResult
 from safeguard.graph.state import AgentState
-from safeguard.llm.planner import Planner
+from safeguard.llm.client import LLMClient
+from safeguard.llm.planner import Planner, RulePlanner
+from safeguard.probe.flow import ProbeFlow
 from safeguard.recon.flow import ReconFlow
 from safeguard.safety.approvals import ApprovalDecision, ApprovalStore
 from safeguard.scan.flow import ScanFlow
@@ -48,14 +50,22 @@ class Orchestrator:
         thread_id: Optional[str] = None,
     ) -> "Orchestrator":
         roe = engagement.roe
+        # Default to the deterministic planner WITH the reasoning-probe phase
+        # enabled — the orchestrator is the real runtime path where we want the
+        # agent to reason as well as scan. An explicit planner still wins.
+        planner = planner or RulePlanner(engagement.registry, propose_probe=True)
         recon = ReconFlow(engagement.pipeline, engagement.registry)
         scan = ScanFlow(engagement.pipeline, engagement.registry)
         validate = ValidateFlow(engagement.pipeline, engagement.registry)
+        # Reasoning prober: uses the sovereign LLM to compose non-destructive
+        # probes when configured, and falls back to the deterministic brain.
+        llm = LLMClient.from_settings(engagement.settings)
+        probe = ProbeFlow(engagement.pipeline, engagement.registry, llm=llm)
         tz = ZoneInfo(roe.timezone)
         graph_def = build_engagement_graph(
             roe=roe, recon=recon, scan=scan, planner=planner,
             approvals=engagement.approvals, audit=engagement.audit,
-            validate_flow=validate, oracle=oracle,
+            validate_flow=validate, probe_flow=probe, oracle=oracle,
             recon_plan=recon_plan, scan_plan=scan_plan,
             now_iso=datetime.now(tz).isoformat(),
         )

@@ -18,7 +18,7 @@ from datetime import datetime
 from typing import Optional
 from urllib.parse import urlsplit
 
-from safeguard.config.models import RulesOfEngagement, TimeWindow
+from safeguard.config.models import RulesOfEngagement
 from safeguard.config.models import _parse_hhmm
 from safeguard.safety.exceptions import OutOfScope, OutOfWindow
 

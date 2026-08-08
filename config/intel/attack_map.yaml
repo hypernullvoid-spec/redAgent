@@ -26,3 +26,34 @@ rules:
     technique_id: "T1203"
     name: "Exploitation for Client Execution"
     tactic: "Execution"
+  # --- Adversary-emulation TTPs (safeguard/emulation/catalog.py). Keeps scan
+  # findings and non-destructive emulations converging on the same technique ids
+  # so the coverage matrix and Detect/Act playbooks speak one language. ---
+  - match: ["ssh", "brute force", "password guessing", "auth failure", "credential stuffing"]
+    technique_id: "T1110.001"
+    name: "Brute Force: Password Guessing"
+    tactic: "Credential Access"
+  - match: ["web shell", "webshell", "server software component"]
+    technique_id: "T1505.003"
+    name: "Server Software Component: Web Shell"
+    tactic: "Persistence"
+  - match: ["reverse shell", "command and scripting", "unix shell", "c2 callback"]
+    technique_id: "T1059.004"
+    name: "Command and Scripting Interpreter: Unix Shell"
+    tactic: "Execution"
+  - match: ["credential dump", "lsass", "os credential", "credential access"]
+    technique_id: "T1003"
+    name: "OS Credential Dumping"
+    tactic: "Credential Access"
+  - match: ["privilege escalation", "priv esc", "setuid", "token manipulation"]
+    technique_id: "T1068"
+    name: "Exploitation for Privilege Escalation"
+    tactic: "Privilege Escalation"
+  - match: ["persistence", "cron", "scheduled task", "crontab", "run key"]
+    technique_id: "T1053.003"
+    name: "Scheduled Task/Job: Cron"
+    tactic: "Persistence"
+  - match: ["exfiltration", "data exfil", "dlp", "c2 channel", "canary token"]
+    technique_id: "T1041"
+    name: "Exfiltration Over C2 Channel"
+    tactic: "Exfiltration"
