@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
+import { computeInsights } from './lib/insights.js'
 import Banner from './components/Banner.jsx'
+import ValueProp from './components/ValueProp.jsx'
 import StatusBar from './components/StatusBar.jsx'
 import TargetForm from './components/TargetForm.jsx'
 import PhaseStepper from './components/PhaseStepper.jsx'
+import Hero from './components/Hero.jsx'
+import ImpactBand from './components/ImpactBand.jsx'
 import LogTerminal from './components/LogTerminal.jsx'
+import AgentActivity from './components/AgentActivity.jsx'
 import ExecutiveBrief from './components/ExecutiveBrief.jsx'
 import AttackSurface from './components/AttackSurface.jsx'
 
@@ -23,7 +28,6 @@ export default function App() {
     api.health().then(setHealth).catch(() => setHealth({ ok: false }))
   }, [])
 
-  // Poll the active run.
   useEffect(() => {
     if (!runId) return
     let stop = false
@@ -35,7 +39,7 @@ export default function App() {
         if (ACTIVE.has(snap.status)) {
           pollRef.current = setTimeout(tick, 800)
         } else if (snap.report) {
-          setTab('brief') // jump to the executive brief when results land
+          setTab('brief')
         }
       } catch (e) {
         if (!stop) setError(e.message)
@@ -64,12 +68,16 @@ export default function App() {
   const active = ACTIVE.has(status)
   const report = run?.report
   const hasResults = status === 'complete' && report
+  const insights = useMemo(() => computeInsights(run), [run])
 
   return (
     <div className="app">
       <div className="scanlines" aria-hidden="true" />
       <header className="masthead">
-        <Banner />
+        <div className="masthead-top">
+          <Banner />
+          <ValueProp />
+        </div>
         <StatusBar health={health} run={run} />
       </header>
 
@@ -81,29 +89,44 @@ export default function App() {
         </aside>
 
         <section className="col-main">
-          <nav className="tabs">
-            <button className={tab === 'feed' ? 'tab on' : 'tab'} onClick={() => setTab('feed')}>
-              ▸ LIVE FEED
-            </button>
-            <button
-              className={tab === 'brief' ? 'tab on' : 'tab'}
-              onClick={() => setTab('brief')}
-              disabled={!hasResults}
-            >
-              ▸ EXEC BRIEF {hasResults ? '' : '·'}
-            </button>
-            <button
-              className={tab === 'attack' ? 'tab on' : 'tab'}
-              onClick={() => setTab('attack')}
-              disabled={!hasResults}
-            >
-              ▸ ATTACK SURFACE {hasResults ? `(${report.findings.length})` : ''}
-            </button>
-          </nav>
+          {!run ? (
+            <Hero />
+          ) : (
+            <>
+              <ImpactBand insights={insights} running={active} />
+              <nav className="tabs">
+                <button className={tab === 'feed' ? 'tab on' : 'tab'} onClick={() => setTab('feed')}>
+                  ▸ LIVE FEED
+                </button>
+                <button
+                  className={tab === 'agent' ? 'tab on ai' : 'tab ai'}
+                  onClick={() => setTab('agent')}
+                  disabled={!hasResults}
+                >
+                  ◆ AI AGENT {hasResults && insights ? `(${insights.ai.length})` : ''}
+                </button>
+                <button
+                  className={tab === 'brief' ? 'tab on' : 'tab'}
+                  onClick={() => setTab('brief')}
+                  disabled={!hasResults}
+                >
+                  ▸ EXEC BRIEF
+                </button>
+                <button
+                  className={tab === 'attack' ? 'tab on' : 'tab'}
+                  onClick={() => setTab('attack')}
+                  disabled={!hasResults}
+                >
+                  ▸ ATTACK SURFACE {hasResults ? `(${report.findings.length})` : ''}
+                </button>
+              </nav>
 
-          {tab === 'feed' && <LogTerminal run={run} active={active} />}
-          {tab === 'brief' && hasResults && <ExecutiveBrief run={run} />}
-          {tab === 'attack' && hasResults && <AttackSurface report={report} />}
+              {tab === 'feed' && <LogTerminal run={run} active={active} />}
+              {tab === 'agent' && hasResults && <AgentActivity run={run} insights={insights} />}
+              {tab === 'brief' && hasResults && <ExecutiveBrief run={run} />}
+              {tab === 'attack' && hasResults && <AttackSurface report={report} />}
+            </>
+          )}
         </section>
       </main>
 

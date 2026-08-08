@@ -280,61 +280,69 @@ class EngineManager:
             return
 
         run.phase = "probe"
-        run.add_log("ops", "phase", f"AI REASONING-PROBE engaged — {client.model} "
-                    "hunting logic / auth / injection flaws scanners miss")
-        # Ping the model so we can honestly report whether the LLM is driving the
-        # loop or whether it's degraded to the deterministic prober fallback.
+        run.add_log("ops", "phase", "AI REASONING-PROBE engaged — active validation of "
+                    "discovered parameters + LLM hunting for logic/auth/injection flaws")
+        # Ping the model so we honestly report whether the LLM is driving the
+        # creative exploration or only the deterministic prober is running.
+        llm_online = False
         try:
             client.chat([{"role": "user", "content": "ready?"}],
                         profile=NodeProfile(reasoning=False, temperature=0.0, max_tokens=4))
-            run.add_log("ops", "info", f"reasoning engine ONLINE — {client.model} is driving the probe")
+            llm_online = True
+            run.add_log("ops", "info", f"reasoning engine ONLINE — {client.model} is driving")
         except Exception as exc:
             run.add_log("ops", "info", f"LLM endpoint unreachable ({type(exc).__name__}) — "
-                        "reasoning-probe falls back to the deterministic prober")
+                        "running the deterministic systematic prober only")
 
         owner = eng.roe.approvers[0] if eng.roe.approvers else "web-operator"
-        probe = ProbeFlow(eng.pipeline, eng.registry, llm=client, max_steps=10)
+        probe = ProbeFlow(eng.pipeline, eng.registry, llm=client, max_steps=12)
         methods = probe._allowed_methods()
-
-        # Phase-1 → phase-2 handoff: give the agent the scanner results so it
-        # complements them and does NOT repeat the same methods/findings.
         det_findings = state.ledger.findings()
-        mission = _scanner_coverage(det_findings)
         run.add_log("ops", "info",
-                    f"agent reviewing {len(det_findings)} scanner finding(s) across "
-                    f"{len(mission['classes_covered'])} already-covered class(es) — will "
-                    "skip redundant checks and hunt logic/auth/IDOR/business-logic gaps")
+                    f"agent reviewing {len(det_findings)} scanner finding(s) — active-testing "
+                    "every discovered parameter, then reasoning about the gaps")
         before = len(det_findings)
 
-        for ep in endpoints[:2]:  # bound the agentic budget to the primary surfaces
+        def _probe(ep: str, brain, technique: str, budget: int):
             req = eng.approvals.create(
                 engagement_id=eng.roe.engagement_id, tool="web_probe", target=ep,
-                technique="reasoning-probe",
-                rationale="operator-attested authorized reasoning probe")
+                technique=technique, rationale="operator-attested authorized reasoning probe")
             eng.approvals.resolve(req.request_id, decision=ApprovalDecision.APPROVED,
                                   approver=owner)
-            run.add_log("ops", "info", f"AI probing {ep} — approved by {owner}")
-            # An instrumented LLM brain: logs each step's hypothesis (the model's
-            # reasoning), carries the phase-1 coverage so it avoids redundancy, and
-            # keeps the heuristic prober as its fallback.
-            brain = _ReasoningLogger(
-                LLMProbeBrain(client, fallback=HeuristicProbeBrain(),
-                              allowed_methods=methods, mission=mission), run)
             try:
-                report = probe.run(
-                    target=ep, approval_id=req.request_id, brain=brain,
-                    budget_left=max(0, state.max_actions - state.actions_spent),
-                    rationale="reasoning-probe for logic/auth/injection bugs")
+                report = probe.run(target=ep, approval_id=req.request_id, brain=brain,
+                                   budget_left=budget, rationale=technique)
             except Exception as exc:
-                run.add_log("tech", "err", f"AI probe error on {ep}: "
-                            f"{type(exc).__name__}: {exc}")
-                continue
+                run.add_log("tech", "err", f"probe error on {ep}: {type(exc).__name__}: {exc}")
+                return
             for f in report.findings:
                 state.ledger.add(f)
             state.actions_spent += report.steps
-            run.add_log("ops", "info", f"AI probe on {ep}: {report.steps} request(s), "
-                        f"{len(report.findings)} finding(s), {report.blocked} blocked "
-                        f"[{report.stopped_reason}]")
+            return report
+
+        for ep in endpoints[:2]:  # bound the budget to the primary surfaces
+            budget = max(0, state.max_actions - state.actions_spent)
+            # 2a. Deterministic systematic probe — reliably active-tests every
+            # discovered parameter for reflected-XSS, error-based SQLi, and
+            # stack-trace disclosure. This does not depend on the LLM.
+            r = _probe(ep, HeuristicProbeBrain(), "systematic-probe", budget)
+            if r is not None:
+                run.add_log("ops", "done" if r.findings else "ok",
+                            f"systematic probe on {ep}: {len(r.findings)} finding(s) "
+                            f"in {r.steps} request(s)")
+            # 2b. LLM agentic probe — logic / auth / IDOR / chaining beyond signatures.
+            # It gets the coverage so far (incl. 2a) so it does not repeat work.
+            if llm_online:
+                mission = _scanner_coverage(state.ledger.findings())
+                brain = _ReasoningLogger(
+                    LLMProbeBrain(client, fallback=HeuristicProbeBrain(),
+                                  allowed_methods=methods, mission=mission), run)
+                lr = _probe(ep, brain, "reasoning-probe",
+                            max(0, state.max_actions - state.actions_spent))
+                if lr is not None:
+                    run.add_log("ops", "done" if lr.findings else "ok",
+                                f"AI reasoning-probe on {ep}: {len(lr.findings)} finding(s) "
+                                f"[{lr.stopped_reason}]")
             if oracle is not None:
                 try:
                     dr = oracle.observe(action_ref="probe", target=ep,
@@ -345,8 +353,8 @@ class EngineManager:
 
         gained = len(state.ledger.findings()) - before
         run.add_log("ops", "done" if gained else "info",
-                    f"AI reasoning-probe complete — {gained} additional finding(s) "
-                    "from agentic analysis")
+                    f"reasoning-probe complete — {gained} finding(s) from active validation "
+                    "+ agentic analysis")
 
     def _candidate_targets(self, run: EngagementRun, eng, state) -> list:
         """Discover parameterized URLs the gated-tool agent can act on: params
@@ -582,6 +590,17 @@ def _write_tools(path: Path, scan_profile: str) -> None:
     tags = _SCAN_TAGS.get(scan_profile, _SCAN_TAGS["standard"])
     flags += ["-tags", tags, "-etags", _EXCLUDE_TAGS]
     nuclei["default_flags"] = flags
+    # -Pn: the operator has already attested the target is up (they typed it), so
+    # skip nmap's ICMP host-discovery — many hosts (local dev boxes, firewalled
+    # servers) drop ping and would otherwise be wrongly reported "down", yielding
+    # zero assets and an empty scan. We always target a single /32 here, so -Pn is
+    # cheap and correct.
+    nmap = data["tools"].get("nmap")
+    if nmap is not None:
+        nflags = list(nmap.get("default_flags", []))
+        if "-Pn" not in nflags:
+            nflags.append("-Pn")
+        nmap["default_flags"] = nflags
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 

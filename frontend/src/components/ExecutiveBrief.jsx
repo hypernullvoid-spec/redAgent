@@ -1,3 +1,5 @@
+import { isAIFinding } from '../lib/insights.js'
+
 // Manager-facing view: plain-language posture, severity tiles, the AI/template
 // executive brief, and the top issues described in business terms (no jargon).
 const SEV_ORDER = ['critical', 'high', 'medium', 'low', 'info']
@@ -40,6 +42,12 @@ export default function ExecutiveBrief({ run }) {
     .filter((f) => (seen.has(f.title) ? false : seen.add(f.title)))
     .slice(0, 5)
 
+  const aiFindings = report.findings.filter(isAIFinding)
+  const scannerFindings = report.findings.filter((f) => !isAIFinding(f))
+  const aiHigh = aiFindings.filter((f) => ['high', 'critical'].includes(f.severity)).length
+  const denom = Math.max(1, report.findings.length)
+  const aiPct = Math.round((aiFindings.length / denom) * 100)
+
   return (
     <div className="brief">
       <div className="brief-top">
@@ -53,6 +61,36 @@ export default function ExecutiveBrief({ run }) {
           {SEV_ORDER.filter((s) => counts[s]).map((s) => (
             <Tile key={s} n={counts[s]} label={SEV_LABEL[s]} sev={s} />
           ))}
+        </div>
+      </div>
+
+      <div className="panel compare">
+        <div className="panel-h">▸ DETERMINISTIC SCANNERS vs. AI AGENT</div>
+        <div className="cmp-body">
+          <div className="cmp-col">
+            <div className="cmp-h">PHASE 1 · SCANNERS</div>
+            <div className="cmp-n">{scannerFindings.length}</div>
+            <div className="cmp-d">known signatures, misconfig, TLS, headers</div>
+          </div>
+          <div className="cmp-arrow">→</div>
+          <div className="cmp-col hot">
+            <div className="cmp-h">PHASE 2 · AI AGENT</div>
+            <div className="cmp-n">+{aiFindings.length}</div>
+            <div className="cmp-d">
+              {aiHigh > 0
+                ? `${aiHigh} high-severity the scanners missed`
+                : 'logic / auth / injection the scanners missed'}
+            </div>
+          </div>
+        </div>
+        <div className="cmp-bar">
+          <span className="cmp-bar-scan" style={{ width: `${100 - aiPct}%` }} />
+          <span className="cmp-bar-ai" style={{ width: `${aiPct}%` }} />
+        </div>
+        <div className="cmp-note">
+          {aiFindings.length > 0
+            ? `The AI agent contributed ${aiPct}% of findings — the ones a signature scanner cannot see.`
+            : 'Enable the AI agent (or warm the model) to surface logic/auth/injection gaps scanners miss.'}
         </div>
       </div>
 
