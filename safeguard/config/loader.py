@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from safeguard.config.env import load_dotenv
 from safeguard.config.models import (
     Budget,
     Exclusions,
@@ -45,6 +46,9 @@ def _expand(value: Any) -> Any:
 
 
 def _read_yaml(path: str | Path) -> dict:
+    # Populate os.environ from a local .env (once) BEFORE ${VAR} expansion, so
+    # SAFEGUARD_LLM_* and friends resolve for local runs. Real env vars still win.
+    load_dotenv()
     p = Path(path)
     if not p.is_file():
         raise FileNotFoundError(f"config file not found: {p}")

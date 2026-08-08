@@ -1,10 +1,82 @@
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
 __pycache__/
 *.py[cod]
+*$py.class
+*.egg
 *.egg-info/
-.pytest_cache/
+.eggs/
+build/
+dist/
+sdist/
+wheels/
+*.manifest
+*.spec
+
+# Virtual environments
 .venv/
 venv/
-runs/
-config/roe.yaml
-config/settings.yaml
+env/
+ENV/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.tox/
+.nox/
+.cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.cover
+
+# ---------------------------------------------------------------------------
+# Frontend (Vite / Node)
+# ---------------------------------------------------------------------------
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+node_modules/
+dist/
+.vite/
+.eslintcache
+*.tsbuildinfo
+*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---------------------------------------------------------------------------
+# Secrets & local configuration (keep *.example.yaml templates tracked)
+# ---------------------------------------------------------------------------
 .env
+.env.*
+!.env.example
+config/roe.yaml
+config/roe.*.yaml
+config/settings.yaml
+config/settings.local.yaml
+config/*.local.yaml
+
+# ---------------------------------------------------------------------------
+# Run outputs / scratch / logs
+# ---------------------------------------------------------------------------
+runs/
+runs_*/
+scratchpad/
+*.log
+
+# ---------------------------------------------------------------------------
+# OS / editor
+# ---------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

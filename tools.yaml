@@ -72,3 +72,14 @@ tools:
     sandbox: validate-runner
     mode: "detection-only"                 # boolean/time technique; NO dump, NO os-shell
     forbidden_flags: ["--dump", "--os-shell", "--os-cmd", "--file-write", "--sql-shell"]
+  web_probe:                                # LLM-composed, governed HTTP probe
+    class: active-validate                  # approval-gated; the reasoner drives it
+    sandbox: validate-runner
+    mode: "non-destructive-http"            # request firewall: read/confirm, never mutate
+    # Non-destructive verbs only; PUT/DELETE/PATCH/TRACE/CONNECT are denied in code.
+    allowed_methods: ["GET", "HEAD", "OPTIONS", "POST"]
+    # curl flags that would turn a "request" into a file read/write, upload, or
+    # attacker-controlled config load. Denied on top of the global profile guard.
+    forbidden_flags: ["-o", "-O", "--output", "-T", "--upload-file", "-K",
+                      "--config", "-d", "--data", "--data-binary", "-F", "--form",
+                      "--trace", "--trace-ascii", "-L", "--location"]

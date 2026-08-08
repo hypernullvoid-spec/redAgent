@@ -14,6 +14,7 @@ from safeguard.tools.adapters.sqlmap import SqlmapAdapter
 from safeguard.tools.adapters.sslyze import SslyzeAdapter
 from safeguard.tools.adapters.trivy import TrivyAdapter
 from safeguard.tools.adapters.wafw00f import Wafw00fAdapter
+from safeguard.tools.adapters.web_probe import WebProbeAdapter
 from safeguard.tools.adapters.whatweb import WhatWebAdapter
 
 # name (as in tools.yaml) -> adapter class
@@ -28,6 +29,7 @@ ADAPTERS = {
     "wafw00f": Wafw00fAdapter,
     "dalfox": DalfoxAdapter,
     "sqlmap": SqlmapAdapter,
+    "web_probe": WebProbeAdapter,
     "semgrep": SemgrepAdapter,
     "gitleaks": GitleaksAdapter,
     "checkov": CheckovAdapter,
@@ -37,6 +39,6 @@ ADAPTERS = {
 
 __all__ = ["ADAPTERS", "NmapAdapter", "HttpxAdapter", "WhatWebAdapter",
            "GobusterAdapter", "NucleiAdapter", "NiktoAdapter", "SslyzeAdapter",
-           "Wafw00fAdapter", "DalfoxAdapter", "SqlmapAdapter", "SemgrepAdapter",
-           "GitleaksAdapter", "CheckovAdapter", "TrivyAdapter",
+           "Wafw00fAdapter", "DalfoxAdapter", "SqlmapAdapter", "WebProbeAdapter",
+           "SemgrepAdapter", "GitleaksAdapter", "CheckovAdapter", "TrivyAdapter",
            "ProwlerAdapter"]

@@ -213,6 +213,77 @@ def _cmd_engage(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_emulate(args: argparse.Namespace) -> int:
+    """Non-destructive adversary emulation: run ATT&CK-mapped TTPs through the
+    safety gates + Detection Oracle, then report coverage / MTTD / rule-validation.
+
+        safeguard emulate --roe roe.yaml [--techniques reverse_shell,ssh_bruteforce]
+                          [--approve <named-approver>] [--list]
+    """
+    from safeguard.emulation import EmulationEngine, select
+    from safeguard.emulation.report import write_reports
+    from safeguard.oracle.factory import build_oracle_from_settings
+
+    if getattr(args, "list", False):
+        from safeguard.emulation import CATALOG
+        print("Adversary-emulation techniques (all non-destructive, gated):\n")
+        for t in CATALOG:
+            gate = "approval" if t.requires_approval else t.safety_class
+            print(f"  {t.id:<22} {t.attack_id:<12} {t.tactic:<22} [{gate}]")
+        return 0
+
+    if not args.roe:
+        print("emulate: --roe is required (or use --list)", file=sys.stderr)
+        return 2
+
+    eng = Engagement.build(
+        roe_path=_resolve(args.roe), tools_path=_resolve(args.tools),
+        settings_path=_resolve(args.settings), runs_dir=args.runs_dir)
+
+    try:
+        techniques = select(args.techniques.split(",") if args.techniques else None)
+    except KeyError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    oracle = build_oracle_from_settings(eng.settings)
+    if oracle is not None:
+        backend = oracle.connectors[0].backend
+        sources = ", ".join(getattr(backend, "configured_sources", []))
+        print(f"detection oracle: live ({sources})")
+    else:
+        print("detection oracle: none configured — verdicts report as MISSED "
+              "(honest; wire detection_oracle.* to validate detection)")
+
+    engine = EmulationEngine(
+        engagement_id=eng.roe.engagement_id,
+        scope_guard=eng.pipeline.scope, audit=eng.audit,
+        now_fn=eng.pipeline._now, kill_switch=eng.kill_switch,
+        approvals=eng.approvals, oracle=oracle)
+
+    targets = list(eng.roe.scope.domains) + list(eng.roe.scope.cidrs)
+    report = engine.run(techniques, targets, approver=args.approve)
+
+    cov = report.coverage
+    print(f"\nemulated {cov.total} actions across {len(techniques)} techniques")
+    print(f"coverage: {cov.coverage_pct()}%  MTTD: {cov.mean_ttd()} s  "
+          f"verdicts: {cov.by_verdict()}")
+    denied = [o for o in report.outcomes if not o.allowed]
+    if denied:
+        print(f"denied by safety layer: {len(denied)} "
+              f"(e.g. {denied[0].technique_id}: {denied[0].denial})")
+        if not args.approve:
+            print("  pass --approve <named-approver> to authorise gated techniques.")
+
+    out_dir = Path(args.runs_dir) / eng.roe.engagement_id / "emulation"
+    paths = write_reports(report, out_dir)
+    print("\nemulation reports:")
+    for name in sorted(paths):
+        print(f"  {paths[name]}")
+    print(f"\naudit head: {eng.audit.head[:16]}...  intact: {eng.audit.verify()}")
+    return 0
+
+
 def _cmd_intel_sync(args: argparse.Namespace) -> int:
     """Populate the local CVE/EPSS/ATT&CK mirror (out-of-band, not runtime).
 
@@ -429,6 +500,24 @@ def build_parser() -> argparse.ArgumentParser:
     e.add_argument("--approve", default=None,
                    help="named approver to auto-sign-off a parked active step")
     e.set_defaults(func=_cmd_engage)
+
+    em = sub.add_parser("emulate",
+                        help="non-destructive adversary emulation + detection "
+                             "validation (ATT&CK coverage, MTTD)")
+    em.add_argument("--roe", default=None,
+                    help="path to roe.yaml (required unless --list)")
+    em.add_argument("--tools", default=_DEFAULT_TOOLS)
+    em.add_argument("--settings", default=_DEFAULT_SETTINGS)
+    em.add_argument("--runs-dir", default="runs")
+    em.add_argument("--techniques", default=None,
+                    help="comma-separated technique ids (default: all). "
+                         "See --list for the catalogue.")
+    em.add_argument("--approve", default=None,
+                    help="named ROE approver authorising the gated (active-validate) "
+                         "techniques in this batch")
+    em.add_argument("--list", action="store_true",
+                    help="list the emulation technique catalogue and exit")
+    em.set_defaults(func=_cmd_emulate)
 
     isync = sub.add_parser("intel-sync",
                            help="populate the local CVE/EPSS/ATT&CK mirror")

@@ -98,6 +98,41 @@ Operating modes: **black‑box** (URL/IP), **gray‑box** (read‑only cloud/k8s
 
 ---
 
+## 2b. 🟣 Adversary emulation & detection validation (`safeguard emulate`)
+
+A first‑class **breach‑and‑attack‑simulation** layer (`safeguard/emulation/`) that
+emulates attacker TTPs the scanners don't cover — **not** to exploit them, but to
+measure whether the Blue Team stack detects them and how fast (MTTD). Every
+technique is ATT&CK‑mapped and runs through the same gates as any other action
+(kill switch → scope → **named‑approver** → hash‑chained audit), then the
+read‑only Detection Oracle scores a verdict + time‑to‑detect.
+
+| Emulated TTP | ATT&CK | Gate | Expected detection |
+|---|---|---|---|
+| Port / service scanning | T1046 | active‑recon | SIEM/EDR alert |
+| SSH brute force (bounded auth‑failure signal) | T1110.001 | approval | lockout/BLOCK |
+| Web‑shell deployment (inert tagged marker) | T1505.003 | approval | FIM/WAF alert |
+| Reverse shell (short‑lived canary egress) | T1059.004 | approval | egress/EDR BLOCK |
+| Credential dumping (benign store‑access probe) | T1003 | approval | EDR alert |
+| Privilege escalation (benign elevation telemetry) | T1068 | approval | EDR alert |
+| Persistence — cron (tagged entry, auto‑reverted) | T1053.003 | approval | FIM/config alert |
+| Data exfiltration (pre‑registered canary token) | T1041 | approval | DLP/egress BLOCK |
+
+**Non‑destructive by construction.** Signal generation goes through an injectable
+`SignalEmitter` whose default (`NullEmitter`) emits **nothing** — so an
+unconfigured run honestly reports `MISSED`/`UNTESTED`, never a fabricated
+detection. A deployment wires a real emitter that runs *benign atomic tests* on an
+authorized host (an auth‑failure burst, a canary‑token egress, an inert
+cron create/revert) to actually exercise detections. The `ProfileGuard`
+destructive‑token denylist still sits over anything an emitter would run: no shell,
+no dump, no real persistence, no real data leaves.
+
+**Outputs:** `emulation_report.md`/`.json` — ATT&CK coverage, per‑technique/per‑tactic
+**MTTD**, and **detection‑rule validation** (observed vs. expected verdict →
+PASS/FAIL/UNTESTED). FAILs feed the existing Detect (rule candidates) and Act
+(playbooks/tickets) handoff. Run: `safeguard emulate --roe <roe> [--techniques …]
+[--approve <named‑approver>] [--list]`.
+
 ## 3. 🟡 Partial / context‑limited
 
 Detected only when the signal is reflected in a template, or limited without
@@ -130,6 +165,10 @@ These are deliberately excluded (the `destructive` class is not loadable):
 
 > The agent *measures* whether the Blue Team stack would detect such activity
 > (the Detection Oracle), but it does not *perform* the destructive action.
+> As of the emulation layer (§2b), several of these — reverse shell, credential
+> dumping, persistence, exfiltration, SSH brute force, privilege escalation — are
+> now **emulated for detection validation** (safe signal + gated + audited), still
+> without performing the destructive act.
 
 ---
 
